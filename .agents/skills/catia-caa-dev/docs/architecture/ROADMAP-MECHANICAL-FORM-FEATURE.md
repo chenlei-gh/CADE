@@ -1,6 +1,6 @@
 # ROADMAP: CATIA CAA Mechanical Form Feature 原生实体特征开发与树挂载能力建设路线图
 
-> **文档状态**：已确认基线（Phase 1 执行中）
+> **文档状态**：Phase 1 ~ Phase 4 全部完成并通过验收（75 套件全绿）
 > **适用范围**：CADE (`catia-caa-dev` Skill) / CATIA V5 R28 (B28)
 > **参考原型**：`D:\Vault\FSWorkspaces\CAADateStampSolidPrototype.edu`
 > **最后更新**：2026-12-03（新增 A/B 双模式挂载）
@@ -330,20 +330,22 @@ flowchart LR
 * `[修改]` `.agents/skills/catia-caa-dev/skills/build.py`（增加 `.osm -> .CATfct` 转换 `compile_osm_catalogs` 及 `resources/graphic/*.CATfct` 同步）✅ Phase 2 完成
 * `[新增]` `.agents/skills/catia-caa-dev/tests/test_feature_catalog_sync.py`（MFF-2.4 Catalog 同步单元测试）✅ Phase 2 完成
 * `[新增]` `.agents/skills/catia-caa-dev/tests/test_osm_catalog_compile.py`（MFF-2.3 / MFF-2.5 OSM 编译与校验全功能测试）✅ Phase 2 完成
-* `[新增]` `.agents/skills/catia-caa-dev/skills/form_feature_developer.py`（A 类）
-* `[新增]` `.agents/skills/catia-caa-dev/skills/tool_object_developer.py`（B 类）
-* `[新增]` `.agents/skills/catia-caa-dev/skills/mount_selector.py`（双模式统一选型门面）
-* `[新增]` `.agents/skills/catia-caa-dev/skills/form_feature_verifier.py`（或 `tools/verify_form_feature.py`）
-* `[修改]` `.agents/skills/catia-caa-dev/skills/kernel.py`（路由新能力）
-* `[修改]` `.agents/skills/catia-caa-dev/capabilities.yaml`（登记 `develop_form_feature`、`develop_tool_object`、`verify_form_feature`）
-* `[修改]` `.agents/skills/catia-caa-dev/skills/lifecycle.yaml`（登记新能力生命周期）
-* `[修改]` `.agents/skills/catia-caa-dev/SKILL.md`（补充路由说明与使用文档）
+* `[新增]` `.agents/skills/catia-caa-dev/skills/form_feature_developer.py`（A 类生成器）✅ Phase 3 完成
+* `[新增]` `.agents/skills/catia-caa-dev/skills/tool_object_developer.py`（B 类生成器）✅ Phase 3 完成
+* `[新增]` `.agents/skills/catia-caa-dev/skills/mount_selector.py`（双模式统一选型门面）✅ Phase 3 完成
+* `[新增]` `.agents/skills/catia-caa-dev/skills/form_feature_verifier.py`（运行时验证引擎）✅ Phase 4 完成
+* `[新增]` `.agents/skills/catia-caa-dev/tools/verify_form_feature.py`（验证 CLI 入口）✅ Phase 4 完成
+* `[修改]` `.agents/skills/catia-caa-dev/capabilities.yaml`（登记 `develop_form_feature`、`develop_tool_object`、`develop_custom_tool`、`verify_form_feature`）✅ Phase 3/4 完成
+* `[修改]` `.agents/skills/catia-caa-dev/skills/lifecycle.yaml`（登记新能力生命周期 active）✅ Phase 3/4 完成
+* `[修改]` `.agents/skills/catia-caa-dev/SKILL.md`（补充路由说明与使用文档）✅ Phase 3/4 完成
 
 ### 6.3 模板与测试（Phase 3 ~ 4）
-* `[新增]` `.agents/skills/catia-caa-dev/templates/form_feature/*`（A 类完整规范模板集 + C++ Probe 模板）
-* `[新增]` `.agents/skills/catia-caa-dev/templates/tool_object/*`（B 类模板集）
-* `[新增]` `.agents/skills/catia-caa-dev/tests/test_form_feature_developer.py`
-* `[新增]` `.agents/skills/catia-caa-dev/tests/test_tool_object_developer.py`
+* `[新增]` `.agents/skills/catia-caa-dev/templates/form_feature/*`（A 类完整规范模板集 + C++ Probe 模板）✅ Phase 3/4 完成
+* `[新增]` `.agents/skills/catia-caa-dev/templates/tool_object/*`（B 类模板集）✅ Phase 3 完成
+* `[新增]` `.agents/skills/catia-caa-dev/tests/test_form_feature_developer.py`（A 类测试套件 8/8）✅ Phase 3 完成
+* `[新增]` `.agents/skills/catia-caa-dev/tests/test_tool_object_developer.py`（B 类测试套件 6/6）✅ Phase 3 完成
+* `[新增]` `.agents/skills/catia-caa-dev/tests/test_mount_selector.py`（门面与双模式共存测试套件 5/5）✅ Phase 3 完成
+* `[新增]` `.agents/skills/catia-caa-dev/tests/test_form_feature_verifier.py`（Phase 4 运行时验证测试套件 7/7）✅ Phase 4 完成
 
 ---
 
