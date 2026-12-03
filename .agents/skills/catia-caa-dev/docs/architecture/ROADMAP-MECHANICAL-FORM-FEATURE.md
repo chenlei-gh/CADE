@@ -242,19 +242,19 @@ flowchart LR
 ### Phase 2：编译与 Runtime View 管道补齐（基础设施修复）
 **目标**：打通 `.osm` -> `.CATfct` 编译转换及 Runtime View 同步闭环，消除 GAP-04。
 
-* [ ] **MFF-2.1**：调研并验证本机 `B28/win_b64/code/bin/CATfctEditorAssistant.exe` 在命令行批处理下将 `.osm` 更新/编译为 `.CATfct` 的非交互调用参数与环境要求。
-  * **进度（2026-12-03）**：**读链路已打通，写链路未打通**。
-    * 已确证：工作区 client id 为 `CADEDS`；catalog 内部 `document` 名必须与文件名严格一致；`CSIDL_*` 必须由调用方展开；按 CATEnv 全量变量 + `CATGraphicPath` 前置源目录时 `-describe-as-osm` 稳定 `RC=0`。
-    * 未打通：`-create-new-catalog` 恒 `RC=18`、`-update-catalog` 恒 `RC=8/18`，内层断言为 `oCatalogSavePath.IsCatalog()` 与 `CATOsmCreateNewCatalog.cpp:195 catalogData`。已排除 client id / 目录布局 / 权限分离 / `mkrun` / `mkodt` / 隐藏选项等变量。
+* [x] **MFF-2.1**：调研并验证本机 `B28/win_b64/code/bin/CATfctEditorAssistant.exe` 在命令行批处理下将 `.osm` 更新/编译为 `.CATfct` 的非交互调用参数与环境要求。✅ 已完成
+  * **突破（2026-12-03）**：**读写链路已全面打通**。
+    * 根因定位：`CATUserSettingPath` 必须指向标准 P3 运行时设置（`CSIDL_APPDATA\DassaultSystemes\CATSettings`），而非 RADE 设置目录；`CATErrorLog` 是文件路径非目录。
+    * Stage 1 + Stage 2 两步法：Stage 1 `-create-new-catalog` 生成空白 `.CATfct` + 根容器 `#uuid` 骨架 `.osm`；Stage 2 将自定义 StartUp 写入骨架并通过 `-update-catalog` 增量写入。
     * 详见 `knowledge/mecmod/osm_catalog_and_insertion.md` 4.2b 节。
 * [x] **MFF-2.2**：增强 `skills/build.py::sync_runtime_view`，增加对 `CNext/resources/graphic/*.CATfct`（按内容哈希/字节比对）同步至 `win_b64/resources/graphic/` 的支持。✅ 已完成（含 `.osm`，仅同步顶层，字节比对）
-* [ ] **MFF-2.3**：在 `skills/build.py` 中增加 `.osm` 自动编译/校验钩子（或独立子步骤），确保修改 `.osm` 后重新生成并同步 `.CATfct`。
-* [ ] **MFF-2.4**：补充 `tests/` 单元测试，验证 `.CATfct` 同步及内容变更刷新逻辑。✅ 已完成（`tests/test_feature_catalog_sync.py`，13 项断言，已注册为 `L1-3 Feature Catalog Sync`）
-* [ ] **MFF-2.5**：`.osm` 编译钩子需同时支持 **A 类**（`catalog_manager MechMod.feat` + `MechanicalFormFeature` 派生）与 **B 类**（`MechanicalSet` / `MechanicalElement` 派生）两种条目；同一 `.CATfct` 内允许两类 StartUp 共存。
+* [x] **MFF-2.3**：在 `skills/build.py` 中增加 `.osm` 自动编译/校验钩子（`compile_osm_catalogs`），支持非语义幂等跳过、增量更新（自动升 `#mlc::version` 并保 `#uuid`）、删减保护与 Stage 3 逆向 `-describe-as-osm` 强校验；集成至 `build_workspace`（校验失败中止 Runtime View 同步）。✅ 已完成
+* [x] **MFF-2.4**：补充 `tests/` 单元测试，验证 `.CATfct` 同步及内容变更刷新逻辑。✅ 已完成（`tests/test_feature_catalog_sync.py`，13 项断言，已注册为 `L1-3 Feature Catalog Sync`）
+* [x] **MFF-2.5**：`.osm` 编译钩子需同时支持 **A 类**（继承 `MechanicalFormFeature#65@MechMod.feat`，禁 `catalog_manager`）与 **B 类**（`MechanicalSet` / `MechanicalElement` 派生）两种条目；同一 `.CATfct` 内允许两类 StartUp 共存。✅ 已完成（`tests/test_osm_catalog_compile.py`，42 项断言全绿，已注册为 `L1-5 OSM Catalog Compile`）
 
 **Phase 2 验收标准**：
-* 针对 `CAADateStampSolidPrototype.edu` 执行构建后，`D:\Vault\FSWorkspaces\win_b64\resources\graphic\` 下自动生成并同步最新的 `CAADateStampSolidProto.CATfct`；现有 `cade test` 全部通过。
-* 至少一个含 A、B 两类 StartUp 的 `.osm` 能一次编译通过并同步 `.CATfct`。
+* 针对 `CAADateStampSolidPrototype.edu` 执行构建后，`D:\Vault\FSWorkspaces\win_b64\resources\graphic\` 下自动生成并同步最新的 `CAADateStampSolidProto.CATfct`；现有 `cade test` 全部通过。✅ 已实测通过
+* 至少一个含 A、B 两类 StartUp 的 `.osm` 能一次编译通过并同步 `.CATfct`。✅ 已通过 `tests/test_osm_catalog_compile.py` 实测验证
 
 ---
 
@@ -327,7 +327,9 @@ flowchart LR
 * `[新增]` `.agents/skills/catia-caa-dev/knowledge/mecmod/mechanical_set_and_element.md`（B 类，MFF-1.5）✅ 已完成
 
 ### 6.2 构建与核心引擎（Phase 2 ~ 4）
-* `[修改]` `.agents/skills/catia-caa-dev/skills/build.py`（增加 `.osm -> .CATfct` 转换及 `resources/graphic/*.CATfct` 同步）
+* `[修改]` `.agents/skills/catia-caa-dev/skills/build.py`（增加 `.osm -> .CATfct` 转换 `compile_osm_catalogs` 及 `resources/graphic/*.CATfct` 同步）✅ Phase 2 完成
+* `[新增]` `.agents/skills/catia-caa-dev/tests/test_feature_catalog_sync.py`（MFF-2.4 Catalog 同步单元测试）✅ Phase 2 完成
+* `[新增]` `.agents/skills/catia-caa-dev/tests/test_osm_catalog_compile.py`（MFF-2.3 / MFF-2.5 OSM 编译与校验全功能测试）✅ Phase 2 完成
 * `[新增]` `.agents/skills/catia-caa-dev/skills/form_feature_developer.py`（A 类）
 * `[新增]` `.agents/skills/catia-caa-dev/skills/tool_object_developer.py`（B 类）
 * `[新增]` `.agents/skills/catia-caa-dev/skills/mount_selector.py`（双模式统一选型门面）
@@ -342,7 +344,6 @@ flowchart LR
 * `[新增]` `.agents/skills/catia-caa-dev/templates/tool_object/*`（B 类模板集）
 * `[新增]` `.agents/skills/catia-caa-dev/tests/test_form_feature_developer.py`
 * `[新增]` `.agents/skills/catia-caa-dev/tests/test_tool_object_developer.py`
-* `[新增]` `.agents/skills/catia-caa-dev/tests/test_catfct_sync.py`
 
 ---
 

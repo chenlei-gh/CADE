@@ -160,7 +160,7 @@ CATfctEditorAssistant -simulate-catalog-update -catalog-name <name_of_catalog> -
 CATfctEditorAssistant -help
 ```
 
-### 4.2 实测可用的调用（E2-实测，2026-12-03）
+### 4.2 实测可用的调用（E2-实测，2026-12-03 读写全链路打通）
 
 **反编译（读）——成功**：
 
@@ -176,50 +176,41 @@ CATGraphicPath="C:/Program Files/Dassault Systemes/B28/CAADoc/CAAPartInterfaces.
 
 输出 `Operation succeeded.`，同时生成 `PriFormDump.osm`（即 3.1 的内容）。
 
-**建目录（写）——失败**，实测报错：
+**新建与更新（写）——成功**：
 
-```bash
-CATGraphicPath="<某可写目录>" \
-  "C:/.../CATfctEditorAssistant.exe" \
-  -create-new-catalog -catalog-name "ZZTestProto.CATfct" \
-  -with-client-id "ZZTestProto" -into-directory "<某可写目录>"
-# → [E] OSM-CVT: 无法保存已更新的目录"ZZTestProto.CATfct"。
-#   Operation failed.
+通过标准 P3 运行时环境配置与 Stage 1 + Stage 2 两阶段流，`-create-new-catalog` 与 `-update-catalog` 均已 100% 验证通过（`tests/test_osm_catalog_compile.py` 42/42 PASS）。
+
+### 4.2b 写链路关键攻坚事实与机制约束（E2-实测，已打通）
+
+| 机制 / 约束项 | 实测表现与底层原理 | 规范与解决方案 |
+|---|---|---|
+| **`CATUserSettingPath`（`RC=18` 根因）** | RADE 专用配置路径 `CATSettings\RADE` 缺少完整 P3 授权上下文，导致写入保存时触发 `AssertionFailed: oCatalogSavePath.IsCatalog()` 并返回 `RC=18`。 | 必须从 `%ALLUSERSPROFILE%\DassaultSystemes\CATEnv\CATIA_P3*.txt` 读取并由 Win32 CSIDL 展开标准路径（`%APPDATA%\DassaultSystemes\CATSettings`）。 |
+| **`CATErrorLog` 路径语义** | `CATErrorLog` 是**文件完整路径**（如 `.../CATTemp/error.log`），而非目录。 | 仅建立其父目录 `CATTemp`，不可把 `CATErrorLog` 目标创建为文件夹。 |
+| **Stage 1 + Stage 2 两步构建法** | CATIA 不支持直接单步用业务 `.osm` 生成新 `.CATfct`（`-create-new-catalog` 不支持直接传入完整 `.osm` 内容）。 | **Stage 1**：执行 `-create-new-catalog` 生成空白 `.CATfct` 与带系统分配根容器 `#uuid(...)` 的骨架 `.osm`；<br>**Stage 2**：将自定义 StartUp/属性合并入骨架，设置 `CATGraphicPath` 包含工作目录，执行 `-update-catalog -with-osm`。 |
+| **既有特征 `#<idx>` 编号约束** | `-update-catalog` 更新已有 StartUp 时，头部必须携带 `#<idx>`（如 `feature Proto#1 #subsuOf(...)`）。 | 若省略 `#<idx>`，报 `RC=8 NoDiezeleOnExistingFeatureError: A Diezele '#' must be specified on existing feature`。初建时可省略，更新时必须保留。 |
+| **单行属性换行约束** | StartUp 内部声明若写为单行 `{ specobject P #in }` 会报解析错误。 | 属性花括号内部必须换行排列。 |
+| **`catalog_manager` 禁令** | 自定义 `.osm` 若包含 `catalog_manager MechMod.feat` 会触发 `RC=8 ForbiddenAddOfCatalogManagerLink`。 | 自定义实体特征直接继承 `MechanicalFormFeature#65@MechMod.feat`（或 `#12`），严禁声明 `catalog_manager`。 |
+| **`-update-catalog` 只增不删特性** | CATIA 的 `-update-catalog` 严格向后兼容，对用户在 `.osm` 中删减的 StartUp 或属性**静默忽略**（仍保留在 `.CATfct` 内）。 | CADE 在 `skills/build.py::compile_osm_catalogs` 中实现 Stage 3 逆向 `-describe-as-osm` 比对：发现删减且 `force=False` 时**拒绝覆盖**原 catalog；指定 `--force` 时自动触发干净重建（重新分配 `#uuid`）。 |
+| **`client_id` 多级自愈解析** | 无法硬编码 `SAMPLES` 或 `CADEDS`。`.CATfct` 内部以 base64 存储 `client_id`，但可能省略 `=` 补齐（如 `U0FNUExFUw` 代表 `SAMPLES`）。 | `compile_osm_catalogs` 优先级：显式参数 → 现有 `.CATfct` 二进制解码提取 → `.cpp/.h` 源码中 `CATOsmSUHandler` 静态变量回溯。 |
+
+### 4.2c CADE 编译工具链集成入口
+
+`skills/build.py` 提供公开 API 及 CLI 入口：
+
+```python
+from build import compile_osm_catalogs
+
+result = compile_osm_catalogs(
+    workspace_path=Path("..."),
+    arch="win_b64",
+    client_id=None,  # 自动解析
+    force=False      # True 时允许全量重建
+)
 ```
 
-但**副作用有效**：同目录下会生成骨架 `.osm`（`document `ZZTestProto.CATfct` { ... container `RootCont` #root #uuid(...) { // insert here your startups } }`）。
-
-> **结论（诚实边界）**：`-describe-as-osm` 已可脚本化（E2-实测）；`-create-new-catalog` / `-update-catalog` 在当前 `B28` 环境下**未能验证成功**，属 **Phase 2 待解决项**（路线图 `MFF-2.1`）。编写生成器时不要假定它一定成功，必须校验产物 `.CATfct` 是否真的落盘。
-
-### 4.2b 写链路攻坚记录（E2-实测，2026-12-03 第二轮，**仍未打通**）
-
-**已确证为真（可直接复用，勿再重复验证）**：
-
-| 事实 | 证据形式 |
-|---|---|
-| 工作区自有 catalog 的 client id 是 **`CADEDS`**，不是 `SAMPLES` | 对 `CAADateStampSolidProto.CATfct` / `CAADateStampCatalog.CATfct` 用 `CADEDS` describe 均 `RC=0 Operation succeeded`；用 `SAMPLES` 均 `RC=4 客户端标识符不正确` |
-| client id 以 base64 编码内嵌于 `.CATfct` 内 | 二进制串 `Q0FERURT` → base64 解码 = `CADEDS`；同族还有 `full_access_password` / `restricted_access_password` / `maturity=Standard` / `type=CAA` |
-| catalog 内部 `document` 名必须与文件名严格一致（含大小写） | 把 `CAAPriFormFeature.CATfct` 改名后 describe → `RC=32 Catalog file name does not match MDC catalog name` |
-| `CSIDL_*` 字面量**必须由调用方展开**，否则 CATIA 自行解析失败 | CATEnv 原文含 `CATUserSettingPath=CSIDL_APPDATA\...` / `CATErrorLog=CSIDL_LOCAL_APPDATA\...`；手工 `set` 未展开时日志报 `Unable to open ErrorLog at path : CSIDL_LOCAL_APPDATA\...` |
-| 按 CATEnv 全量变量（含 CSIDL 展开）+ `CATGraphicPath` 前置源目录 → **describe 稳定成功** | 多轮 `RC=0`，且能产出等价于 3.1 的完整 `.osm` |
-| `-into-directory` 目标**不得**已存在同名 catalog | `RC=8 输出目录"..."中已存在目录"X.CATfct"` |
-| `-into-directory` 目标**不得**出现在 `CATGraphicPath` 中（否则被判为“已存在”） | 错误枚举 `osmfeat.AlreadyInGraphicPathError`：`Catalog '/p' already exists in 'CATGraphicPath' concatenation.` |
-| 输出目录不可写时错误**不同**于保存失败 | 指向 `C:\Program Files\...\resources\graphic` → `RC=1 无法访问输出目录`（权限层，可区分） |
-| `mkrun` 通道**不可用于本工具** | `mkrun -W <RV> -c <bat>` 会破坏 NLS 环境：`nls file contaminated :Unable to access to : CATOsmParser`，连原本 `RC=0` 的 describe 都退化为 `RC=32` |
-| `mkodt` 与本任务无关 | `mkodt` = C++ Unit Test Manager（CAA 官方文档页 `CAACenV5RADECppmkODTHome.htm` 明示），非 catalog 生成器 |
-
-**仍未打通的核心症状（E2-实测）**：
-
-- `-create-new-catalog` 恒为 `RC=18`（`osmfeat.CannotSaveUpgradedCatalog` / “无法保存已更新的目录”），但**骨架 `.osm` 每次都正常写出**。
-- `-update-catalog` 恒为 `RC=8` 或 `RC=18`（同一保存断言），describe→update 官方闭环也无法写出 `.CATfct`。
-- 内层断言（来自 `error.log`，E2-实测）：
-  `Assertion failed:AssertionFailed:oCatalogSavePath.IsCatalog()` 与
-  `Assertion failed:AssertionFailed:catalogData in ...CATOsmCreateNewCatalog.cpp at line 195`。
-- 保存路径依赖的 `ObjectModelerSystem.dll` / `CATOmx.dll` / `CATObjectSpecsModeler.dll` **均存在于** `code/bin`，排除“缺 DLL”。
-
-**已穷尽并排除的变量（勿重复尝试）**：client id 的 7 种猜测值、输出目录是否在 `CATGraphicPath`、`-into-directory` 与 cwd 的各种异同组合、输出到 B28 官方 graphic（权限阻断）、`-using-template std`、`V5USERID`/`CATLOGINNAME` 覆盖、`-v` / `-display-properties` / `-extract-metadatacont` / `-forge-catalog` 等隐藏选项（均 `RC=23 invalid option`）、`mkrun -W` 通道、`mkodt` 通道、C 盘与 D 盘、用户临时目录与项目目录。
-
-> **对实现者的强约束**：截至本轮，**`.osm → .CATfct` 的写链路在本机 B28 上尚未打通**。任何生成器都必须（a）把 `.CATfct` 的真实落盘作为成功判据（存在 + 大小 > 0 + 内容与旧版不同），不得只看 `.osm` 是否生成；（b）失败时明确标记为「未验证」，不得回退成“只要 osm 生成了就算成功”。
+- **非语义变更幂等跳过**：自动对比 `-describe-as-osm` 与源码语义（忽略注释/空格/内部元数据），无变更时零耗时跳过。
+- **构建管道内联调度**：`build_workspace()` 在 `mkmk` 编译成功后自动执行 `compile_osm_catalogs`；若 catalog 校验失败，将中止并**跳过 `sync_runtime_view`**，防止脏产物污染 Runtime View。
+- **CLI 支持**：`python skills/build.py <module> --compile-catalogs [--force] [--client-id <id>]`。
 
 ### 4.3 环境变量
 

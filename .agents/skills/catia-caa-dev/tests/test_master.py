@@ -27,6 +27,7 @@ SUITES = {
     "L1-2 Icons (14)": "test_icons.py",
     "L1-3 Feature Catalog Sync": "test_feature_catalog_sync.py",
     "L1-4 Token Audit": "test_token_audit.py",
+    "L1-5 OSM Catalog Compile": "test_osm_catalog_compile.py",
     # ── L2: Integration — Feature modules ──
     "L2-1 Dependency Graph": "test_phase1_enhancements.py",
     "L2-2 Intent Layer": "test_phase2_intents.py",
@@ -124,6 +125,10 @@ NEEDS_CNEXT = {"Int-1 Build & Run", "Full System", "Kernel Edges", "UI Scenario"
 
 VERIFY_STRINGS = {
     "test_full_integration.py": "ALL TESTS PASSED",
+    "test_icons.py": "",
+    "test_feature_catalog_sync.py": "ALL CATALOG SYNC CHECKS PASSED",
+    "test_osm_catalog_compile.py": "ALL OSM CATALOG COMPILE TESTS PASSED",
+    "test_token_audit.py": "",
     "test_phase1_enhancements.py": "Phase 1 Enhancement Tests Complete",
     "test_phase2_intents.py": "Intent Layer implementation verified",
     "test_phase3_rollback.py": "Rollback system verified",

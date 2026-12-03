@@ -1,6 +1,6 @@
 # Test Index
 
-套件数以 `test_master.py` 的 `SUITES` 为准（当前 **69** 个注册套件；`--quick` 跳过 `SKIP_SLOW = {Int-1 Build & Run}`，执行 68 套）。
+套件数以 `test_master.py` 的 `SUITES` 为准（当前 **71** 个注册套件；`--quick` 跳过 `SKIP_SLOW = {Int-1 Build & Run}`，执行 70 套）。
 
 磁盘上另有 `test_*.py` 文件（当前 70 个，含本 runner）。**不要用文件个数覆盖套件数。** 未注册进 `SUITES` 的文件不算 master 套件。
 
@@ -30,8 +30,10 @@
 |------|------------|
 | `test_full_integration.py` | L1-1 Unit (49) |
 | `test_icons.py` | L1-2 Icons (14) |
+| `test_feature_catalog_sync.py` | L1-3 Feature Catalog Sync |
+| `test_token_audit.py` | L1-4 Token Audit |
+| `test_osm_catalog_compile.py` | L1-5 OSM Catalog Compile |
 | `test_decomposer.py` | L1-2 Decomposer |
-| `test_token_audit.py` | L1-3 Token Audit |
 
 ### L2 — 功能模块集成
 

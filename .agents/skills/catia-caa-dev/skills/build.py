@@ -12,13 +12,18 @@ Build Time calling chain (replicates VS Build Time Prompt):
 """
 
 import argparse
+import base64
+import ctypes
+import os
 import re
+import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 # Make this importable as `from build import build_workspace` regardless of
 # caller cwd/sys.path (a bare relative `from env import ...` below only
@@ -357,6 +362,1467 @@ def sync_runtime_view(workspace_path: Path, arch: str = "win_b64") -> dict:
     return {"synced": synced, "errors": errors, "ok": len(errors) == 0}
 
 
+# ─── Feature Catalog (.osm -> .CATfct) Compilation (MFF-2.3) ─────
+
+_CATFCT_CLIENT_ID_MARKER = b"ZnVsbF9hY2Nlc3NfcGFzc3dvcmQ\x0e\x00\x00\x00"
+_CATFCT_CLIENT_ID_PREFIX = b"ZnVsbF9hY2Nlc3NfcGFzc3dvcmQ"
+
+
+def _get_windows_csidl_paths() -> Dict[str, str]:
+    """Resolve Windows CSIDL_* paths used by CATEnv files without relying on shell expansion."""
+    appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    local_appdata = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    personal = str(Path.home() / "Documents")
+    if sys.platform == "win32":
+        try:
+            buf = ctypes.create_unicode_buffer(260)
+            shell32 = ctypes.windll.shell32
+            for csidl, key in ((0x001A, "APPDATA"), (0x001C, "LOCAL_APPDATA"), (0x0005, "PERSONAL")):
+                if shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0 and buf.value:
+                    if key == "APPDATA":
+                        appdata = buf.value
+                    elif key == "LOCAL_APPDATA":
+                        local_appdata = buf.value
+                    elif key == "PERSONAL":
+                        personal = buf.value
+        except Exception:
+            pass
+    tmpdir = os.environ.get("TEMP") or os.environ.get("TMP") or tempfile.gettempdir()
+    return {
+        "CSIDL_APPDATA": appdata,
+        "CSIDL_LOCAL_APPDATA": local_appdata,
+        "CSIDL_PERSONAL": personal,
+        "DSKEY_TMPDIR": tmpdir,
+    }
+
+
+def _expand_catenv_tokens(value: str, csidl_map: Dict[str, str]) -> str:
+    """Expand CSIDL_*, DSKEY_TMPDIR, and %VAR% placeholders in a CATEnv value."""
+    expanded = value.strip()
+    for token, replacement in csidl_map.items():
+        if token in expanded:
+            expanded = expanded.replace(token, replacement)
+
+    def _replace_pct(m: re.Match) -> str:
+        var_name = m.group(1)
+        return os.environ.get(var_name, "")
+
+    expanded = re.sub(r"%([^%]+)%", _replace_pct, expanded)
+    return expanded
+
+
+def _resolve_p3_runtime_settings(caa_env: CAAEnvironment) -> Dict[str, str]:
+    """Resolve CATIA_P3 runtime settings (CATUserSettingPath, CATTemp, CATErrorLog, etc.).
+
+    Uses CATIA_P3*.txt (never CAA_RADE / CATSettings\\RADE, which causes
+    CATfctEditorAssistant to fail with RC=18). Ensures parent directories exist,
+    treating CATErrorLog as a *file* path (creating .parent only).
+    """
+    csidl_map = _get_windows_csidl_paths()
+    catenv_dir = Path(caa_env.get_catenv_dir())
+    user_catenv = Path(csidl_map["CSIDL_APPDATA"]) / "DassaultSystemes" / "CATEnv"
+
+    candidates: List[Path] = []
+    ver = (caa_env.config.get("CATIA_VERSION") or "").strip()
+    default_env = ""
+    try:
+        default_env = caa_env.get_default_env() or ""
+    except Exception:
+        pass
+
+    for base_dir in (catenv_dir, user_catenv):
+        if not base_dir.exists():
+            continue
+        txt_files = sorted(
+            f for f in base_dir.glob("*.txt")
+            if f.is_file() and "RADE" not in f.name.upper() and "CATIA_P3" in f.name.upper()
+        )
+        # Rank exact default env or matching version first
+        txt_files.sort(
+            key=lambda p: (
+                0 if (default_env and p.stem.lower() == default_env.lower()) else 1,
+                0 if (ver and ver.upper() in p.name.upper()) else 1,
+                p.name.lower(),
+            )
+        )
+        candidates.extend(txt_files)
+
+    wanted_keys = {
+        "CATUserSettingPath",
+        "CATReferenceSettingPath",
+        "CATTemp",
+        "CATErrorLog",
+        "CATReport",
+        "USER_HOME",
+        "CATMetasearchPath",
+        "CATW3PublishPath",
+        "CATSharedWorkbookPath",
+    }
+    settings: Dict[str, str] = {}
+    for fpath in candidates:
+        try:
+            content = fpath.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        parsed_any = False
+        for raw_line in content.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("!") or line.startswith("#") or "=" not in line:
+                continue
+            key, _, val = line.partition("=")
+            key = key.strip()
+            if key in wanted_keys:
+                settings[key] = _expand_catenv_tokens(val, csidl_map)
+                parsed_any = True
+        if parsed_any and settings.get("CATUserSettingPath"):
+            break
+
+    default_settings_dir = str(Path(csidl_map["CSIDL_APPDATA"]) / "DassaultSystemes" / "CATSettings")
+    user_setting = settings.get("CATUserSettingPath", "")
+    if not user_setting or "RADE" in user_setting.upper():
+        settings["CATUserSettingPath"] = default_settings_dir
+
+    settings.setdefault("CATTemp", str(Path(csidl_map["CSIDL_LOCAL_APPDATA"]) / "DassaultSystemes" / "CATTemp"))
+    settings.setdefault("CATReport", str(Path(csidl_map["CSIDL_LOCAL_APPDATA"]) / "DassaultSystemes" / "CATReport"))
+    settings.setdefault("CATErrorLog", str(Path(settings["CATTemp"]) / "error.log"))
+    settings.setdefault("USER_HOME", csidl_map["CSIDL_PERSONAL"])
+
+    dir_keys = ("CATUserSettingPath", "CATTemp", "CATReport", "USER_HOME")
+    for dk in dir_keys:
+        val = settings.get(dk)
+        if val:
+            try:
+                Path(val).mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+
+    err_log = settings.get("CATErrorLog")
+    if err_log:
+        try:
+            err_path = Path(err_log)
+            # CATErrorLog is a file path (e.g. .../CATTemp/error.log); create parent only.
+            err_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+
+    return settings
+
+
+def _extract_client_id_from_catfct(fct_path: Path) -> Optional[str]:
+    """Extract embedded client_id from an existing .CATfct binary.
+
+    B28 stores the client id under base64 key `ZnVsbF9hY2Nlc3NfcGFzc3dvcmQ`
+    (`full_access_password`) + 4-byte tag + 4-byte little-endian length `n` +
+    base64 payload (which may omit `=` padding and be followed by `#\\x00`).
+    """
+    try:
+        data = fct_path.read_bytes()
+    except OSError:
+        return None
+
+    pos = data.find(_CATFCT_CLIENT_ID_MARKER)
+    len_offset = pos + len(_CATFCT_CLIENT_ID_MARKER) if pos != -1 else -1
+    if pos == -1:
+        pos = data.find(_CATFCT_CLIENT_ID_PREFIX)
+        if pos == -1:
+            return None
+        len_offset = pos + len(_CATFCT_CLIENT_ID_PREFIX) + 4
+
+    if len_offset + 4 > len(data):
+        return None
+
+    payload_len = struct.unpack_from("<I", data, len_offset)[0]
+    if payload_len == 0 or payload_len > 256:
+        return None
+
+    start = len_offset + 4
+    if start + payload_len > len(data):
+        return None
+
+    raw_b64 = data[start : start + payload_len]
+    cleaned = raw_b64.rstrip(b"\x00#").strip()
+    if not cleaned:
+        return None
+
+    pad = (-len(cleaned)) % 4
+    if pad:
+        cleaned = cleaned + (b"=" * pad)
+
+    try:
+        decoded = base64.b64decode(cleaned, validate=True).decode("utf-8", errors="strict").strip()
+        return decoded or None
+    except Exception:
+        return None
+
+
+def _split_cpp_args(arg_str: str) -> List[str]:
+    """Split C++ function arguments respecting parentheses and string literals."""
+    args: List[str] = []
+    cur: List[str] = []
+    depth = 0
+    in_str = False
+    escape = False
+    for ch in arg_str:
+        if escape:
+            cur.append(ch)
+            escape = False
+            continue
+        if in_str:
+            cur.append(ch)
+            if ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+            cur.append(ch)
+        elif ch == "(":
+            depth += 1
+            cur.append(ch)
+        elif ch == ")":
+            if depth > 0:
+                depth -= 1
+            cur.append(ch)
+        elif ch == "," and depth == 0:
+            args.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        args.append(tail)
+    return args
+
+
+def _resolve_cpp_string_expr(expr: str, source_before: str) -> Optional[str]:
+    """Resolve a C++ string literal, CATUnicodeString(\"...\"), or local string variable."""
+    s = expr.strip()
+    m_lit = re.fullmatch(r'(?:CATUnicodeString\s*\(\s*)?"([^"]+)"(?:\s*\))?', s)
+    if m_lit:
+        return m_lit.group(1)
+
+    m_ident = re.fullmatch(r"[A-Za-z_]\w*", s)
+    if not m_ident:
+        return None
+    var = m_ident.group(0)
+
+    patterns = [
+        re.compile(rf'\b{re.escape(var)}\s*=\s*(?:CATUnicodeString\s*\(\s*)?"([^"]+)"(?:\s*\))?'),
+        re.compile(rf'\b{re.escape(var)}\s*\(\s*"([^"]+)"\s*\)'),
+        re.compile(rf'#define\s+{re.escape(var)}\s+"([^"]+)"'),
+    ]
+    best_pos = -1
+    best_val: Optional[str] = None
+    for pat in patterns:
+        for m in pat.finditer(source_before):
+            if m.start() > best_pos:
+                best_pos = m.start()
+                best_val = m.group(1)
+    return best_val
+
+
+def _extract_client_id_from_sources(fw_dir: Path, catalog_filename: str) -> Optional[str]:
+    """Extract client_id for `catalog_filename` from CATOsmSUHandler calls in `fw_dir`."""
+    cat_stem = Path(catalog_filename).stem
+    skip_dirs = {"LocalGenerated", "Objects", "CNext", ".git"}
+    src_files: List[Path] = []
+    for ext in ("*.cpp", "*.h", "*.hpp"):
+        for p in sorted(fw_dir.rglob(ext)):
+            if any(part in skip_dirs for part in p.relative_to(fw_dir).parts):
+                continue
+            src_files.append(p)
+
+    call_re = re.compile(r"\bCATOsmSUHandler\b(?:\s+[A-Za-z_]\w*)?\s*\(")
+    weak_matches: List[str] = []
+
+    for sf in src_files:
+        try:
+            text = sf.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for m in call_re.finditer(text):
+            open_paren = m.end() - 1
+            depth = 0
+            in_str = False
+            escape = False
+            close_paren = -1
+            for idx in range(open_paren, len(text)):
+                ch = text[idx]
+                if escape:
+                    escape = False
+                    continue
+                if in_str:
+                    if ch == "\\":
+                        escape = True
+                    elif ch == '"':
+                        in_str = False
+                    continue
+                if ch == '"':
+                    in_str = True
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        close_paren = idx
+                        break
+            if close_paren == -1:
+                continue
+
+            arg_str = text[open_paren + 1 : close_paren]
+            args = _split_cpp_args(arg_str)
+            prefix = text[: m.start()]
+
+            if len(args) >= 3:
+                storage = _resolve_cpp_string_expr(args[2], prefix)
+                cid = _resolve_cpp_string_expr(args[1], prefix)
+                if cid:
+                    if storage and (
+                        storage.lower() == catalog_filename.lower()
+                        or Path(storage).stem.lower() == cat_stem.lower()
+                    ):
+                        return cid
+                    if storage is None:
+                        weak_matches.append(cid)
+            elif len(args) == 2:
+                ident = _resolve_cpp_string_expr(args[0], prefix)
+                cid = _resolve_cpp_string_expr(args[1], prefix)
+                if cid and ident and "@" in ident:
+                    cat_part = ident.split("@", 1)[1].replace("`", "").strip()
+                    if (
+                        cat_part.lower() == catalog_filename.lower()
+                        or Path(cat_part).stem.lower() == cat_stem.lower()
+                    ):
+                        return cid
+
+    if len(set(weak_matches)) == 1:
+        return weak_matches[0]
+    return None
+
+
+def _extract_catalog_client_id(
+    fw_dir: Path,
+    osm_path: Path,
+    fct_path: Path,
+    explicit_client_id: Optional[str] = None,
+) -> Tuple[Optional[str], str]:
+    """Resolve client_id from explicit param -> existing .CATfct -> C++ sources."""
+    if explicit_client_id and explicit_client_id.strip():
+        return explicit_client_id.strip(), "explicit"
+    if fct_path.exists():
+        cid = _extract_client_id_from_catfct(fct_path)
+        if cid:
+            return cid, "catfct"
+    cid = _extract_client_id_from_sources(fw_dir, fct_path.name)
+    if cid:
+        return cid, "source"
+    return None, "missing"
+
+
+def _strip_osm_comments(text: str) -> str:
+    """Strip // line comments and /* ... */ block comments outside quotes/backticks."""
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    in_dq = False
+    in_bq = False
+    escape = False
+    while i < n:
+        ch = text[i]
+        if escape:
+            out.append(ch)
+            escape = False
+            i += 1
+            continue
+        if in_dq:
+            out.append(ch)
+            if ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_dq = False
+            i += 1
+            continue
+        if in_bq:
+            out.append(ch)
+            if ch == "`":
+                in_bq = False
+            i += 1
+            continue
+        if ch == '"':
+            in_dq = True
+            out.append(ch)
+            i += 1
+        elif ch == "`":
+            in_bq = True
+            out.append(ch)
+            i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _find_matching_brace(text: str, open_idx: int) -> int:
+    """Find matching '}' for '{' at open_idx, ignoring strings/backticks."""
+    depth = 0
+    in_dq = False
+    in_bq = False
+    escape = False
+    for idx in range(open_idx, len(text)):
+        ch = text[idx]
+        if escape:
+            escape = False
+            continue
+        if in_dq:
+            if ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_dq = False
+            continue
+        if in_bq:
+            if ch == "`":
+                in_bq = False
+            continue
+        if ch == '"':
+            in_dq = True
+        elif ch == "`":
+            in_bq = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return idx
+    return -1
+
+
+def _split_osm_statements(body: str) -> List[str]:
+    """Split block body into individual statements on newlines or top-level ';'."""
+    stmts: List[str] = []
+    cur: List[str] = []
+    paren_depth = 0
+    brace_depth = 0
+    in_dq = False
+    in_bq = False
+    escape = False
+    for ch in body:
+        if escape:
+            cur.append(ch)
+            escape = False
+            continue
+        if in_dq:
+            cur.append(ch)
+            if ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_dq = False
+            continue
+        if in_bq:
+            cur.append(ch)
+            if ch == "`":
+                in_bq = False
+            continue
+        if ch == '"':
+            in_dq = True
+            cur.append(ch)
+        elif ch == "`":
+            in_bq = True
+            cur.append(ch)
+        elif ch == "(":
+            paren_depth += 1
+            cur.append(ch)
+        elif ch == ")":
+            if paren_depth > 0:
+                paren_depth -= 1
+            cur.append(ch)
+        elif ch == "{":
+            brace_depth += 1
+            cur.append(ch)
+        elif ch == "}":
+            if brace_depth > 0:
+                brace_depth -= 1
+            cur.append(ch)
+        elif (ch == "\n" or (ch == ";" and paren_depth == 0 and brace_depth == 0)):
+            s = "".join(cur).strip()
+            if s:
+                stmts.append(s)
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        stmts.append(tail)
+    return stmts
+
+
+def _tokenize_osm_header(header: str) -> List[str]:
+    """Split a feature/container header into top-level tokens respecting backticks and parens."""
+    tokens: List[str] = []
+    cur: List[str] = []
+    paren_depth = 0
+    in_dq = False
+    in_bq = False
+    for ch in header.strip():
+        if in_dq:
+            cur.append(ch)
+            if ch == '"':
+                in_dq = False
+            continue
+        if in_bq:
+            cur.append(ch)
+            if ch == "`":
+                in_bq = False
+            continue
+        if ch == '"':
+            in_dq = True
+            cur.append(ch)
+        elif ch == "`":
+            in_bq = True
+            cur.append(ch)
+        elif ch == "(":
+            paren_depth += 1
+            cur.append(ch)
+        elif ch == ")":
+            if paren_depth > 0:
+                paren_depth -= 1
+            cur.append(ch)
+        elif ch.isspace() and paren_depth == 0:
+            if cur:
+                tokens.append("".join(cur))
+                cur = []
+        else:
+            cur.append(ch)
+    if cur:
+        tokens.append("".join(cur))
+    return tokens
+
+
+def _parse_feature_header(header: str) -> Dict[str, Any]:
+    """Parse `<name>[#idx] [<supertype>] [#facet ...]` after `feature `."""
+    tokens = _tokenize_osm_header(header)
+    if not tokens:
+        return {"name": "", "diezele": "", "supertype": "", "facets": [], "raw_header": header}
+
+    raw_name = tokens[0]
+    m_name = re.fullmatch(r"(`[^`]+`|[^#\s]+)(#\d+)?", raw_name)
+    if m_name:
+        feat_name = m_name.group(1).replace("`", "").strip()
+        diezele = m_name.group(2) or ""
+    else:
+        feat_name = raw_name.replace("`", "").strip()
+        diezele = ""
+
+    supertype = ""
+    facets: List[str] = []
+    for tok in tokens[1:]:
+        if tok.startswith("#"):
+            facets.append(tok)
+        elif not supertype:
+            supertype = tok
+        else:
+            facets.append(tok)
+
+    return {
+        "name": feat_name,
+        "diezele": diezele,
+        "supertype": supertype,
+        "facets": facets,
+        "raw_header": header.strip(),
+    }
+
+
+def _parse_osm_document(text: str) -> Dict[str, Any]:
+    """Parse an OSM file into structured document, containers, and features."""
+    stripped = _strip_osm_comments(text)
+    m_doc = re.search(r"\bdocument\s+(`[^`]+`|[^\s{]+)\s*\{", stripped)
+    if not m_doc:
+        return {"valid": False, "error": "Missing `document <name> { ... }` block"}
+
+    doc_name = m_doc.group(1).replace("`", "").strip()
+    doc_open = m_doc.end() - 1
+    doc_close = _find_matching_brace(stripped, doc_open)
+    if doc_close == -1:
+        return {"valid": False, "error": "Unbalanced `{}` in OSM document"}
+
+    doc_body = stripped[doc_open + 1 : doc_close]
+    histories: List[str] = []
+    check_revisions: List[str] = []
+    doc_metadata: List[str] = []
+    containers: List[Dict[str, Any]] = []
+
+    i = 0
+    n = len(doc_body)
+    while i < n:
+        while i < n and doc_body[i].isspace():
+            i += 1
+        if i >= n:
+            break
+
+        if doc_body.startswith("container", i) and (i + 9 < n and doc_body[i + 9].isspace()):
+            brace_idx = doc_body.find("{", i)
+            if brace_idx == -1:
+                return {"valid": False, "error": "Malformed `container` block (missing `{`)"}
+            c_header = doc_body[i + len("container") : brace_idx].strip()
+            c_close = _find_matching_brace(doc_body, brace_idx)
+            if c_close == -1:
+                return {"valid": False, "error": "Unbalanced `{}` in `container` block"}
+            c_tokens = _tokenize_osm_header(c_header)
+            c_name = c_tokens[0].replace("`", "").strip() if c_tokens else ""
+            c_mods = c_tokens[1:]
+            c_body = doc_body[brace_idx + 1 : c_close]
+
+            features: List[Dict[str, Any]] = []
+            catalog_managers: List[str] = []
+            other_stmts: List[str] = []
+
+            j = 0
+            cn = len(c_body)
+            while j < cn:
+                while j < cn and c_body[j].isspace():
+                    j += 1
+                if j >= cn:
+                    break
+                if c_body.startswith("feature", j) and (j + 7 < cn and c_body[j + 7].isspace()):
+                    f_brace = c_body.find("{", j)
+                    if f_brace == -1:
+                        return {"valid": False, "error": "Malformed `feature` block (missing `{`)"}
+                    f_header = c_body[j + len("feature") : f_brace].strip()
+                    f_close = _find_matching_brace(c_body, f_brace)
+                    if f_close == -1:
+                        return {"valid": False, "error": "Unbalanced `{}` in `feature` block"}
+                    f_body = c_body[f_brace + 1 : f_close]
+                    parsed_hdr = _parse_feature_header(f_header)
+                    raw_stmts = _split_osm_statements(f_body)
+
+                    mlc_version = ""
+                    feat_uuid = ""
+                    user_stmts: List[str] = []
+                    for st in raw_stmts:
+                        if re.match(r"^#mlc::version\s*=", st):
+                            mlc_version = st
+                        elif re.match(r"^#uuid\s*=", st):
+                            feat_uuid = st
+                        else:
+                            user_stmts.append(st)
+
+                    features.append(
+                        {
+                            "name": parsed_hdr["name"],
+                            "diezele": parsed_hdr["diezele"],
+                            "supertype": parsed_hdr["supertype"],
+                            "facets": parsed_hdr["facets"],
+                            "mlc_version": mlc_version,
+                            "uuid": feat_uuid,
+                            "statements": user_stmts,
+                        }
+                    )
+                    j = f_close + 1
+                else:
+                    # Read until newline or ';' or next '{'
+                    line_end = j
+                    paren_d = 0
+                    in_dq = False
+                    in_bq = False
+                    while line_end < cn:
+                        ch = c_body[line_end]
+                        if in_dq:
+                            if ch == '"' and c_body[line_end - 1 : line_end] != "\\":
+                                in_dq = False
+                        elif in_bq:
+                            if ch == "`":
+                                in_bq = False
+                        else:
+                            if ch == '"':
+                                in_dq = True
+                            elif ch == "`":
+                                in_bq = True
+                            elif ch == "(":
+                                paren_d += 1
+                            elif ch == ")" and paren_d > 0:
+                                paren_d -= 1
+                            elif ch == "{" and paren_d == 0:
+                                sub_close = _find_matching_brace(c_body, line_end)
+                                if sub_close == -1:
+                                    return {"valid": False, "error": "Unbalanced `{}` inside container"}
+                                line_end = sub_close + 1
+                                break
+                            elif (ch == "\n" or ch == ";") and paren_d == 0:
+                                line_end += 1
+                                break
+                        line_end += 1
+                    stmt = c_body[j:line_end].strip().rstrip(";").strip()
+                    if stmt:
+                        m_cm = re.match(r"^catalog_manager\s+(.+)$", stmt)
+                        if m_cm:
+                            catalog_managers.append(m_cm.group(1).strip())
+                        else:
+                            other_stmts.append(stmt)
+                    j = line_end
+
+            containers.append(
+                {
+                    "name": c_name,
+                    "modifiers": c_mods,
+                    "raw_header": c_header,
+                    "catalog_managers": catalog_managers,
+                    "features": features,
+                    "other_statements": other_stmts,
+                }
+            )
+            i = c_close + 1
+        else:
+            line_end = i
+            paren_d = 0
+            in_dq = False
+            in_bq = False
+            while line_end < n:
+                ch = doc_body[line_end]
+                if in_dq:
+                    if ch == '"' and doc_body[line_end - 1 : line_end] != "\\":
+                        in_dq = False
+                elif in_bq:
+                    if ch == "`":
+                        in_bq = False
+                else:
+                    if ch == '"':
+                        in_dq = True
+                    elif ch == "`":
+                        in_bq = True
+                    elif ch == "(":
+                        paren_d += 1
+                    elif ch == ")" and paren_d > 0:
+                        paren_d -= 1
+                    elif (ch == "\n" or ch == ";") and paren_d == 0:
+                        line_end += 1
+                        break
+                line_end += 1
+            stmt = doc_body[i:line_end].strip().rstrip(";").strip()
+            if stmt:
+                if stmt.startswith("history("):
+                    histories.append(stmt)
+                elif stmt.startswith("check_revision("):
+                    check_revisions.append(stmt)
+                else:
+                    doc_metadata.append(stmt)
+            i = line_end
+
+    if not containers:
+        return {"valid": False, "error": "OSM document contains no `container` block"}
+
+    return {
+        "valid": True,
+        "doc_name": doc_name,
+        "histories": histories,
+        "check_revisions": check_revisions,
+        "doc_metadata": doc_metadata,
+        "containers": containers,
+    }
+
+
+def _split_supertype_ref(expr: str) -> Tuple[str, Optional[str]]:
+    """Normalize a supertype/backup ref like `MechanicalSet`#129@`MechMod.feat`.
+
+    Returns (base_without_diezele, explicit_diezele_or_None).
+    """
+    cleaned = expr.replace("`", "").strip()
+    cleaned = re.sub(r"\s+", "", cleaned)
+    m = re.match(r"^([^#@]+)(#\d+)?(@.+)$", cleaned)
+    if m:
+        return f"{m.group(1)}{m.group(3)}", m.group(2)
+    return cleaned, None
+
+
+def _normalize_osm_statement(stmt: str) -> str:
+    """Normalize a single OSM statement (remove backticks, unify '=' spacing, collapse whitespace)."""
+    s = stmt.replace("`", "").strip()
+    s = re.sub(r"\s*=\s*", " = ", s)
+    s = re.sub(r"\s+", " ", s)
+    return s
+
+
+def _normalize_osm_facet(facet: str) -> Tuple[str, Optional[str]]:
+    """Normalize a feature header facet, handling `#backup_startup(...)` diezele tolerance."""
+    f = facet.replace("`", "").strip()
+    m = re.fullmatch(r"#backup_startup\((.+)\)", f)
+    if m:
+        base, idx = _split_supertype_ref(m.group(1))
+        return f"#backup_startup({base})", idx
+    return re.sub(r"\s+", " ", f), None
+
+
+def _normalize_osm_semantics(parsed: Dict[str, Any]) -> Dict[str, Any]:
+    """Produce canonical semantic dictionary for OSM comparison (ignores history/uuid/backticks)."""
+    containers_norm: Dict[str, Dict[str, Any]] = {}
+    for cont in parsed.get("containers", []):
+        cname = cont["name"]
+        feats_norm: Dict[str, Dict[str, Any]] = {}
+        for feat in cont.get("features", []):
+            sup_base, sup_idx = _split_supertype_ref(feat.get("supertype", ""))
+            facets_norm = sorted(_normalize_osm_facet(f) for f in feat.get("facets", []))
+            stmts_norm = sorted(_normalize_osm_statement(st) for st in feat.get("statements", []))
+            feats_norm[feat["name"]] = {
+                "supertype_base": sup_base,
+                "supertype_idx": sup_idx,
+                "facets": facets_norm,
+                "statements": stmts_norm,
+            }
+        containers_norm[cname] = {
+            "catalog_managers": sorted(_normalize_osm_statement(cm) for cm in cont.get("catalog_managers", [])),
+            "other_statements": sorted(_normalize_osm_statement(st) for st in cont.get("other_statements", [])),
+            "features": feats_norm,
+        }
+    return {
+        "doc_name": parsed.get("doc_name", ""),
+        "containers": containers_norm,
+    }
+
+
+def _facets_equivalent(f_exp: List[Tuple[str, Optional[str]]], f_act: List[Tuple[str, Optional[str]]]) -> bool:
+    if len(f_exp) != len(f_act):
+        return False
+    for (b1, idx1), (b2, idx2) in zip(f_exp, f_act):
+        if b1 != b2:
+            return False
+        if idx1 and idx2 and idx1 != idx2:
+            return False
+    return True
+
+
+def _diff_osm_semantics(expected_norm: Dict[str, Any], actual_norm: Dict[str, Any]) -> Dict[str, Any]:
+    """Compare expected (user .osm) vs actual (described .CATfct) semantic models."""
+    reasons: List[str] = []
+    extra_features: List[str] = []
+    extra_attrs: Dict[str, List[str]] = {}
+    missing_items: List[str] = []
+
+    if expected_norm.get("doc_name") != actual_norm.get("doc_name"):
+        reasons.append(
+            f"document name mismatch: expected '{expected_norm.get('doc_name')}', "
+            f"got '{actual_norm.get('doc_name')}'"
+        )
+
+    exp_conts = expected_norm.get("containers", {})
+    act_conts = actual_norm.get("containers", {})
+    for cname in sorted(set(exp_conts) | set(act_conts)):
+        if cname not in act_conts:
+            reasons.append(f"missing container '{cname}'")
+            missing_items.append(f"container:{cname}")
+            continue
+        if cname not in exp_conts:
+            reasons.append(f"unexpected container '{cname}'")
+            continue
+
+        ec = exp_conts[cname]
+        ac = act_conts[cname]
+        if ec["catalog_managers"] != ac["catalog_managers"]:
+            reasons.append(
+                f"container '{cname}' catalog_manager mismatch: "
+                f"expected {ec['catalog_managers']}, got {ac['catalog_managers']}"
+            )
+        if ec["other_statements"] != ac["other_statements"]:
+            reasons.append(f"container '{cname}' statement mismatch")
+
+        ef_map = ec["features"]
+        af_map = ac["features"]
+        for fname in sorted(set(ef_map) | set(af_map)):
+            if fname not in af_map:
+                reasons.append(f"missing startup '{fname}'")
+                missing_items.append(fname)
+                continue
+            if fname not in ef_map:
+                reasons.append(f"extra startup retained in catalog: '{fname}'")
+                extra_features.append(fname)
+                continue
+
+            ef = ef_map[fname]
+            af = af_map[fname]
+            if ef["supertype_base"] != af["supertype_base"]:
+                reasons.append(
+                    f"startup '{fname}' supertype mismatch: expected '{ef['supertype_base']}', "
+                    f"got '{af['supertype_base']}'"
+                )
+            elif ef["supertype_idx"] and af["supertype_idx"] and ef["supertype_idx"] != af["supertype_idx"]:
+                reasons.append(
+                    f"startup '{fname}' supertype index mismatch: expected '{ef['supertype_idx']}', "
+                    f"got '{af['supertype_idx']}'"
+                )
+
+            if not _facets_equivalent(ef["facets"], af["facets"]):
+                reasons.append(
+                    f"startup '{fname}' facets mismatch: expected {ef['facets']}, got {af['facets']}"
+                )
+
+            if ef["statements"] != af["statements"]:
+                e_set = set(ef["statements"])
+                a_set = set(af["statements"])
+                extra = sorted(a_set - e_set)
+                missing = sorted(e_set - a_set)
+                if extra:
+                    extra_attrs[fname] = extra
+                    reasons.append(f"startup '{fname}' retained extra statements: {extra}")
+                if missing:
+                    missing_items.extend(f"{fname}.{m}" for m in missing)
+                    reasons.append(f"startup '{fname}' missing statements: {missing}")
+                if not extra and not missing:
+                    reasons.append(f"startup '{fname}' duplicate statement count mismatch")
+
+    return {
+        "equal": len(reasons) == 0,
+        "reasons": reasons,
+        "extra_in_actual_features": extra_features,
+        "extra_in_actual_attrs": extra_attrs,
+        "missing_in_actual": missing_items,
+    }
+
+
+def _merge_osm_for_update(user_osm_text: str, base_osm_text: str, is_fresh_create: bool) -> str:
+    """Merge user's desired StartUps onto a valid skeleton/described OSM document.
+
+    - Preserves base `history`, `check_revision`, `#maturity`/`#type`, container `#uuid`.
+    - For incremental updates (`is_fresh_create=False`), preserves each existing feature's
+      `#<idx>` diezele, `#mlc::version`, and `#uuid` to avoid `NoDiezeleOnExistingFeatureError`.
+    - Keeps user-written `catalog_manager` directives intact so CATfctEditorAssistant validates them.
+    - Emits each feature body statement on its own newline (single-line `{ a b }` fails with RC=8).
+    """
+    user_p = _parse_osm_document(user_osm_text)
+    base_p = _parse_osm_document(base_osm_text)
+
+    base_cont_map = {c["name"]: c for c in base_p.get("containers", [])}
+    lines: List[str] = [f"document `{base_p['doc_name']}` {{"]
+    for h in base_p.get("histories", []):
+        lines.append(f"\t{h}")
+    for cr in base_p.get("check_revisions", []):
+        lines.append(f"\t{cr}")
+    for meta in base_p.get("doc_metadata", []):
+        lines.append(f"\t{meta}")
+
+    for u_cont in user_p.get("containers", []):
+        b_cont = base_cont_map.get(u_cont["name"])
+        if b_cont:
+            c_hdr = b_cont["raw_header"]
+            b_feat_map = {f["name"]: f for f in b_cont.get("features", [])}
+        else:
+            c_hdr = u_cont["raw_header"]
+            b_feat_map = {}
+
+        lines.append(f"\tcontainer {c_hdr} {{")
+        for cm in u_cont.get("catalog_managers", []):
+            lines.append(f"\t\tcatalog_manager {cm}")
+        for ost in u_cont.get("other_statements", []):
+            lines.append(f"\t\t{ost}")
+
+        for u_feat in u_cont.get("features", []):
+            fname = u_feat["name"]
+            b_feat = None if is_fresh_create else b_feat_map.get(fname)
+            if b_feat and b_feat.get("diezele"):
+                feat_token = f"`{fname}`{b_feat['diezele']}"
+            else:
+                feat_token = f"`{fname}`"
+
+            hdr_parts = ["feature", feat_token]
+            if u_feat.get("supertype"):
+                hdr_parts.append(u_feat["supertype"])
+            hdr_parts.extend(u_feat.get("facets", []))
+            lines.append("\t\t" + " ".join(hdr_parts) + " {")
+
+            if b_feat:
+                if b_feat.get("mlc_version"):
+                    lines.append(f"\t\t\t{b_feat['mlc_version']}")
+                if b_feat.get("uuid"):
+                    lines.append(f"\t\t\t{b_feat['uuid']}")
+
+            for st in u_feat.get("statements", []):
+                lines.append(f"\t\t\t{st}")
+
+            lines.append("\t\t}")
+
+        lines.append("// insert here your startups")
+        lines.append("\t}")
+
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def _find_target_frameworks(workspace_path: Path) -> List[Path]:
+    """Return target .edu framework directories for workspace, framework, or module path."""
+    p = Path(workspace_path)
+    if p.name.endswith(".m") and p.parent.name.endswith(".edu"):
+        return [p.parent]
+    if p.name.endswith(".edu") and p.is_dir():
+        return [p]
+    if p.is_dir():
+        return sorted(d for d in p.iterdir() if d.is_dir() and d.name.endswith(".edu"))
+    return []
+
+
+def _run_catfct_editor(
+    caa_env: CAAEnvironment,
+    base_env: Dict[str, str],
+    runtime_settings: Dict[str, str],
+    args: List[str],
+    graphic_paths: List[Path],
+    arch: str = "win_b64",
+    timeout: int = 120,
+) -> Dict[str, Any]:
+    """Execute CATfctEditorAssistant.exe with strict CATGraphicPath and P3 settings isolation."""
+    catia_install = Path(caa_env.config.get("CATIA_INSTALL", ""))
+    exe_path = catia_install / arch / "code" / "bin" / "CATfctEditorAssistant.exe"
+    if not exe_path.exists():
+        return {
+            "returncode": -1,
+            "stdout": "",
+            "stderr": f"CATfctEditorAssistant.exe not found at {exe_path}",
+            "output": f"CATfctEditorAssistant.exe not found at {exe_path}",
+        }
+
+    run_env = dict(os.environ)
+    run_env.update(base_env)
+    run_env.update(runtime_settings)
+
+    gp_parts: List[str] = []
+    seen_gp = set()
+    for gp in graphic_paths:
+        gp_str = str(gp)
+        norm_gp = gp_str.lower()
+        if norm_gp not in seen_gp:
+            gp_parts.append(gp_str)
+            seen_gp.add(norm_gp)
+    for sys_gp in (base_env.get("CATGraphicPath") or "").split(os.pathsep):
+        sys_gp = sys_gp.strip()
+        if sys_gp and sys_gp.lower() not in seen_gp:
+            gp_parts.append(sys_gp)
+            seen_gp.add(sys_gp.lower())
+    run_env["CATGraphicPath"] = os.pathsep.join(gp_parts)
+
+    proc = subprocess.run(
+        [str(exe_path), *args],
+        env=run_env,
+        capture_output=True,
+        timeout=timeout,
+        creationflags=0x08000000 if sys.platform == "win32" else 0,
+    )
+    stdout = _decode_mkmk_output(proc.stdout)
+    stderr = _decode_mkmk_output(proc.stderr)
+    output = (stdout + "\n" + stderr).strip()
+    return {
+        "returncode": proc.returncode,
+        "stdout": stdout,
+        "stderr": stderr,
+        "output": output,
+    }
+
+
+def _atomic_replace_file(src: Path, dst: Path) -> None:
+    """Atomically install compiled `.CATfct` to `dst` via staging temp file in `dst.parent`."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.stem}_", suffix=".tmp", dir=str(dst.parent))
+    os.close(fd)
+    tmp_dst = Path(tmp_name)
+    try:
+        shutil.copy2(src, tmp_dst)
+        os.replace(tmp_dst, dst)
+    except Exception:
+        if tmp_dst.exists():
+            tmp_dst.unlink()
+        raise
+
+
+def _catalog_checks(cat_res: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Turn compile_osm_catalogs result into verification envelope checks."""
+    if not cat_res or cat_res.get("status") == "no_osm":
+        return []
+    if cat_res.get("ok"):
+        return [{"name": "catalog", "status": "passed"}]
+    errors = list(cat_res.get("errors") or ["OSM catalog compilation failed"])
+    return [{"name": "catalog", "status": "failed", "detail": err} for err in errors]
+
+
+def compile_osm_catalogs(
+    workspace_path: Path,
+    arch: str = "win_b64",
+    client_id: Optional[str] = None,
+    force: bool = False,
+) -> dict:
+    """Compile and verify workspace `.osm` files into `.CATfct` feature catalogs (MFF-2.3).
+
+    Flow per `.osm` under `<Framework>.edu/CNext/resources/graphic/`:
+      - Fast path: returns `status="no_osm", ok=True` if no `.osm` exists.
+      - Idempotent skip: if `.CATfct` exists and `not force`, describes it and compares
+        normalized OSM semantics; skips recompilation if semantically identical.
+      - Incremental update (`-update-catalog`) when `.CATfct` exists and `not force`:
+        preserves `#<idx>` diezele and `#uuid=` on existing startups, runs Stage 3
+        `-describe-as-osm` verification. Rejects overwrite if `-update-catalog` silently
+        retained removed startups/attributes (B28 additive-only behavior).
+      - Clean rebuild (`-create-new-catalog` + `-update-catalog` + Stage 3 verify) when
+        `.CATfct` does not exist or `force=True`.
+    """
+    ws_path = Path(workspace_path)
+    frameworks = _find_target_frameworks(ws_path)
+    osm_items: List[Tuple[Path, Path]] = []
+    for fw in frameworks:
+        graphic_dir = fw / "CNext" / "resources" / "graphic"
+        if graphic_dir.is_dir():
+            for osm_file in sorted(graphic_dir.iterdir()):
+                if osm_file.is_file() and osm_file.suffix.lower() == ".osm":
+                    osm_items.append((fw, osm_file))
+
+    if not osm_items:
+        return {
+            "ok": True,
+            "status": "no_osm",
+            "compiled": [],
+            "skipped": [],
+            "failed": [],
+            "errors": [],
+            "details": [],
+        }
+
+    caa_env = CAAEnvironment()
+    if not caa_env.load_config():
+        msg = "Failed to load CAA configuration for CATfctEditorAssistant"
+        return {
+            "ok": False,
+            "status": "failed",
+            "compiled": [],
+            "skipped": [],
+            "failed": [str(osm) for _, osm in osm_items],
+            "errors": [msg],
+            "details": [{"osm": str(osm), "status": "failed", "error": msg} for _, osm in osm_items],
+        }
+
+    detected_arch = arch or caa_env.get_architecture() or "win_b64"
+    # Initialize WITHOUT workspace_path so workspace Runtime View is not in base CATGraphicPath
+    base_env = caa_env.initialize(workspace_path=None)
+    if not base_env:
+        msg = "Failed to initialize CATIA base runtime environment for CATfctEditorAssistant"
+        return {
+            "ok": False,
+            "status": "failed",
+            "compiled": [],
+            "skipped": [],
+            "failed": [str(osm) for _, osm in osm_items],
+            "errors": [msg],
+            "details": [{"osm": str(osm), "status": "failed", "error": msg} for _, osm in osm_items],
+        }
+
+    runtime_settings = _resolve_p3_runtime_settings(caa_env)
+
+    compiled: List[str] = []
+    skipped: List[str] = []
+    failed: List[str] = []
+    errors: List[str] = []
+    details: List[Dict[str, Any]] = []
+
+    for fw_dir, osm_path in osm_items:
+        fct_path = osm_path.with_suffix(".CATfct")
+        fct_name = fct_path.name
+        item_info: Dict[str, Any] = {
+            "framework": fw_dir.name,
+            "osm": str(osm_path),
+            "catfct": str(fct_path),
+        }
+
+        try:
+            user_osm_text = osm_path.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            err = f"{osm_path.name}: failed to read OSM file: {e}"
+            failed.append(fct_name)
+            errors.append(err)
+            item_info.update({"status": "failed", "error": err})
+            details.append(item_info)
+            continue
+
+        user_parsed = _parse_osm_document(user_osm_text)
+        if not user_parsed.get("valid"):
+            err = f"{osm_path.name}: invalid OSM syntax: {user_parsed.get('error', 'parse failed')}"
+            failed.append(fct_name)
+            errors.append(err)
+            item_info.update({"status": "failed", "error": err})
+            details.append(item_info)
+            continue
+
+        if user_parsed["doc_name"] != fct_name:
+            err = (
+                f"{osm_path.name}: OSM document name '{user_parsed['doc_name']}' "
+                f"does not match target catalog filename '{fct_name}'"
+            )
+            failed.append(fct_name)
+            errors.append(err)
+            item_info.update({"status": "failed", "error": err})
+            details.append(item_info)
+            continue
+
+        user_norm = _normalize_osm_semantics(user_parsed)
+        cid, cid_source = _extract_catalog_client_id(fw_dir, osm_path, fct_path, explicit_client_id=client_id)
+        if not cid:
+            err = (
+                f"{osm_path.name}: could not determine catalog client_id "
+                f"(checked explicit param, '{fct_name}', and CATOsmSUHandler calls in {fw_dir.name}); "
+                f"pass --client-id <id>"
+            )
+            failed.append(fct_name)
+            errors.append(err)
+            item_info.update({"status": "failed", "error": err})
+            details.append(item_info)
+            continue
+
+        item_info["client_id_source"] = cid_source
+
+        with tempfile.TemporaryDirectory(prefix="cade_osm_") as td_str:
+            td = Path(td_str)
+            existed_before = fct_path.exists()
+
+            if existed_before and not force:
+                # Stage 0: describe existing .CATfct (read-only) to check idempotency / gather #idx & #uuid
+                s0_dir = td / "s0_desc"
+                s0_dir.mkdir(parents=True, exist_ok=True)
+                r0 = _run_catfct_editor(
+                    caa_env,
+                    base_env,
+                    runtime_settings,
+                    [
+                        "-describe-as-osm",
+                        "-catalog-name", fct_name,
+                        "-with-client-id", cid,
+                        "-as", "existing.osm",
+                        "-into-directory", str(s0_dir),
+                    ],
+                    graphic_paths=[fct_path.parent],
+                    arch=detected_arch,
+                )
+                desc_osm_path = s0_dir / "existing.osm"
+                if r0["returncode"] != 0 or not desc_osm_path.exists():
+                    err = (
+                        f"{fct_name}: failed to describe existing catalog (RC={r0['returncode']}): "
+                        f"{r0['output']}"
+                    )
+                    failed.append(fct_name)
+                    errors.append(err)
+                    item_info.update({"status": "failed", "error": err})
+                    details.append(item_info)
+                    continue
+
+                base_osm_text = desc_osm_path.read_text(encoding="utf-8", errors="replace")
+                base_parsed = _parse_osm_document(base_osm_text)
+                if not base_parsed.get("valid"):
+                    err = f"{fct_name}: failed to parse described OSM from existing catalog"
+                    failed.append(fct_name)
+                    errors.append(err)
+                    item_info.update({"status": "failed", "error": err})
+                    details.append(item_info)
+                    continue
+
+                base_norm = _normalize_osm_semantics(base_parsed)
+                diff0 = _diff_osm_semantics(user_norm, base_norm)
+                if diff0["equal"]:
+                    skipped.append(fct_name)
+                    item_info.update({"status": "skipped", "reason": "up_to_date"})
+                    details.append(item_info)
+                    continue
+
+                # Stage 2 (incremental update): merge user edits onto existing catalog metadata
+                merged_text = _merge_osm_for_update(user_osm_text, base_osm_text, is_fresh_create=False)
+                merged_osm_path = td / "merged_update.osm"
+                merged_osm_path.write_text(merged_text, encoding="utf-8")
+
+                s2_dir = td / "s2_out"
+                s2_dir.mkdir(parents=True, exist_ok=True)
+                r2 = _run_catfct_editor(
+                    caa_env,
+                    base_env,
+                    runtime_settings,
+                    [
+                        "-update-catalog",
+                        "-catalog-name", fct_name,
+                        "-with-client-id", cid,
+                        "-with-osm", str(merged_osm_path),
+                        "-into-directory", str(s2_dir),
+                    ],
+                    graphic_paths=[fct_path.parent],
+                    arch=detected_arch,
+                )
+                out_fct = s2_dir / fct_name
+                if r2["returncode"] != 0 or not out_fct.exists() or out_fct.stat().st_size == 0:
+                    err = (
+                        f"{fct_name}: incremental -update-catalog failed (RC={r2['returncode']}): "
+                        f"{r2['output']}"
+                    )
+                    failed.append(fct_name)
+                    errors.append(err)
+                    item_info.update({"status": "failed", "error": err})
+                    details.append(item_info)
+                    continue
+                compile_mode = "incremental"
+            else:
+                # Stage 1: create fresh empty catalog in isolated s1_dir (no existing catalog in graphic_paths)
+                s1_dir = td / "s1_new"
+                s1_dir.mkdir(parents=True, exist_ok=True)
+                r1 = _run_catfct_editor(
+                    caa_env,
+                    base_env,
+                    runtime_settings,
+                    [
+                        "-create-new-catalog",
+                        "-catalog-name", fct_name,
+                        "-with-client-id", cid,
+                        "-into-directory", str(s1_dir),
+                    ],
+                    graphic_paths=[],
+                    arch=detected_arch,
+                )
+                skel_osm_path = s1_dir / f"{fct_path.stem}.osm"
+                s1_fct_path = s1_dir / fct_name
+                if (
+                    r1["returncode"] != 0
+                    or not skel_osm_path.exists()
+                    or not s1_fct_path.exists()
+                    or s1_fct_path.stat().st_size == 0
+                ):
+                    err = (
+                        f"{fct_name}: -create-new-catalog failed (RC={r1['returncode']}): "
+                        f"{r1['output']}"
+                    )
+                    failed.append(fct_name)
+                    errors.append(err)
+                    item_info.update({"status": "failed", "error": err})
+                    details.append(item_info)
+                    continue
+
+                skel_osm_text = skel_osm_path.read_text(encoding="utf-8", errors="replace")
+                merged_text = _merge_osm_for_update(user_osm_text, skel_osm_text, is_fresh_create=True)
+                merged_osm_path = td / "merged_create.osm"
+                merged_osm_path.write_text(merged_text, encoding="utf-8")
+
+                # Stage 2: populate startups into fresh catalog
+                s2_dir = td / "s2_out"
+                s2_dir.mkdir(parents=True, exist_ok=True)
+                r2 = _run_catfct_editor(
+                    caa_env,
+                    base_env,
+                    runtime_settings,
+                    [
+                        "-update-catalog",
+                        "-catalog-name", fct_name,
+                        "-with-client-id", cid,
+                        "-with-osm", str(merged_osm_path),
+                        "-into-directory", str(s2_dir),
+                    ],
+                    graphic_paths=[s1_dir],
+                    arch=detected_arch,
+                )
+                out_fct = s2_dir / fct_name
+                if r2["returncode"] != 0 or not out_fct.exists() or out_fct.stat().st_size == 0:
+                    err = (
+                        f"{fct_name}: -update-catalog failed (RC={r2['returncode']}): "
+                        f"{r2['output']}"
+                    )
+                    failed.append(fct_name)
+                    errors.append(err)
+                    item_info.update({"status": "failed", "error": err})
+                    details.append(item_info)
+                    continue
+                compile_mode = "rebuild" if (existed_before and force) else "create"
+
+            # Stage 3: describe compiled catalog in s2_dir and verify normalized semantics match user .osm
+            s3_dir = td / "s3_verify"
+            s3_dir.mkdir(parents=True, exist_ok=True)
+            r3 = _run_catfct_editor(
+                caa_env,
+                base_env,
+                runtime_settings,
+                [
+                    "-describe-as-osm",
+                    "-catalog-name", fct_name,
+                    "-with-client-id", cid,
+                    "-as", "verified.osm",
+                    "-into-directory", str(s3_dir),
+                ],
+                graphic_paths=[s2_dir],
+                arch=detected_arch,
+            )
+            verified_osm_path = s3_dir / "verified.osm"
+            if r3["returncode"] != 0 or not verified_osm_path.exists():
+                err = (
+                    f"{fct_name}: Stage 3 -describe-as-osm verification failed (RC={r3['returncode']}): "
+                    f"{r3['output']}"
+                )
+                failed.append(fct_name)
+                errors.append(err)
+                item_info.update({"status": "failed", "error": err})
+                details.append(item_info)
+                continue
+
+            verified_parsed = _parse_osm_document(verified_osm_path.read_text(encoding="utf-8", errors="replace"))
+            if not verified_parsed.get("valid"):
+                err = f"{fct_name}: Stage 3 failed to parse verified OSM output"
+                failed.append(fct_name)
+                errors.append(err)
+                item_info.update({"status": "failed", "error": err})
+                details.append(item_info)
+                continue
+
+            verified_norm = _normalize_osm_semantics(verified_parsed)
+            diff3 = _diff_osm_semantics(user_norm, verified_norm)
+            if not diff3["equal"]:
+                if diff3["extra_in_actual_features"] or diff3["extra_in_actual_attrs"]:
+                    removed_desc = []
+                    if diff3["extra_in_actual_features"]:
+                        removed_desc.append(f"startups={diff3['extra_in_actual_features']}")
+                    if diff3["extra_in_actual_attrs"]:
+                        removed_desc.append(f"attributes={diff3['extra_in_actual_attrs']}")
+                    err = (
+                        f"{fct_name}: CATIA -update-catalog is additive-only and silently retained "
+                        f"removed items ({'; '.join(removed_desc)}). Original '{fct_name}' was NOT "
+                        f"overwritten. Keep legacy definitions for backward compatibility, or rerun "
+                        f"with force=True (--force) to rebuild from scratch (rebuilding regenerates #uuid)."
+                    )
+                else:
+                    err = (
+                        f"{fct_name}: Stage 3 semantic verification failed: "
+                        + "; ".join(diff3["reasons"])
+                    )
+                failed.append(fct_name)
+                errors.append(err)
+                item_info.update({"status": "failed", "error": err, "diff": diff3})
+                details.append(item_info)
+                continue
+
+            # All checks passed — atomically replace target .CATfct
+            _atomic_replace_file(out_fct, fct_path)
+            compiled.append(fct_name)
+            item_info.update({"status": "compiled", "mode": compile_mode, "size": fct_path.stat().st_size})
+            details.append(item_info)
+
+    if failed:
+        overall_status = "failed"
+    elif compiled:
+        overall_status = "compiled"
+    else:
+        overall_status = "skipped"
+
+    return {
+        "ok": len(failed) == 0,
+        "status": overall_status,
+        "compiled": compiled,
+        "skipped": skipped,
+        "failed": failed,
+        "errors": errors,
+        "details": details,
+    }
+
+
 def diagnose_environment() -> dict:
     """Diagnose CAA build environment health."""
     from env import CAAEnvironment
@@ -451,6 +1917,8 @@ def build_workspace(
     baseline_snapshot: Optional[Dict[str, str]] = None,
     expected_changes: Optional[List[Any]] = None,
     pre_existing_dirty: Optional[List[str]] = None,
+    catalog_client_id: Optional[str] = None,
+    force_catalog: bool = False,
 ) -> dict:
     """
     Build CAA workspace using mkmk with full Build Time environment.
@@ -813,8 +2281,44 @@ def build_workspace(
             touched_modules=touched_for_verify,
         )
         build_result["verification"] = verify
+        should_sync = True
         if status == "success" and verify.get("ok"):
-            _attach_build_envelope(build_result, "success", "passed", _dll_checks(verify))
+            build_arch = (
+                caa_env.get_architecture()
+                if hasattr(caa_env, "get_architecture")
+                else "win_b64"
+            ) or "win_b64"
+            cat_res = compile_osm_catalogs(
+                workspace_path,
+                arch=build_arch,
+                client_id=catalog_client_id,
+                force=force_catalog,
+            )
+            if cat_res.get("status") != "no_osm":
+                build_result["catalogs"] = cat_res
+            if cat_res.get("ok"):
+                _attach_build_envelope(
+                    build_result,
+                    "success",
+                    "passed",
+                    _dll_checks(verify) + _catalog_checks(cat_res),
+                )
+                if cat_res.get("compiled"):
+                    logger.write(f"OSM catalogs compiled: {cat_res['compiled']}")
+            else:
+                should_sync = False
+                cat_errs = cat_res.get("errors") or ["OSM catalog compilation failed"]
+                build_result["status"] = "failed_verification"
+                build_result["message"] = (
+                    f"Build compiled but OSM catalog verification failed: {'; '.join(cat_errs)}"
+                )
+                _attach_build_envelope(
+                    build_result,
+                    "success",
+                    "failed",
+                    _dll_checks(verify) + _catalog_checks(cat_res),
+                )
+                logger.write(f"Catalog verification failed: {cat_errs}")
         elif status == "success":
             build_result["status"] = "failed_verification"
             build_result["message"] = f"Build compiled but verification failed: {'; '.join(verify['issues'])}"
@@ -827,14 +2331,16 @@ def build_workspace(
             _attach_build_envelope(build_result, "failed", "not_run")
             if verify["issues"]:
                 logger.write(f"Post-build: {verify['issues']}")
-        # Sync framework resources to Runtime View for CNEXT visibility (P2-005 fix: all frameworks)
-        try:
-            sync = sync_runtime_view(verify_root)
-            if sync["synced"]:
-                logger.write(f"Runtime View synced: {len(sync['synced'])} files")
-        except Exception as e:
-            # 不能静默：同步失败 = 按钮消失/无图标/旧 dico，必须留痕 (FP-13)
-            logger.write(f"WARNING: Runtime View sync failed: {e}")
+        # Sync framework resources to Runtime View for CNEXT visibility (P2-005 fix: all frameworks).
+        # Skip sync when catalog compilation/verification fails so stale .CATfct is never published.
+        if should_sync:
+            try:
+                sync = sync_runtime_view(verify_root)
+                if sync["synced"]:
+                    logger.write(f"Runtime View synced: {len(sync['synced'])} files")
+            except Exception as e:
+                # 不能静默：同步失败 = 按钮消失/无图标/旧 dico，必须留痕 (FP-13)
+                logger.write(f"WARNING: Runtime View sync failed: {e}")
 
         # --- Change Provenance Guard Audit Hook (Step 2-D.1) ---
         try:
@@ -1569,6 +3075,21 @@ def main():
         help="Include the full raw mkmk log in the JSON (default: tail only; "
         "full log is always in the build.log pointed to by output_log)",
     )
+    parser.add_argument(
+        "--compile-catalogs",
+        action="store_true",
+        help="Compile .osm feature catalogs to .CATfct and sync Runtime View without running mkmk",
+    )
+    parser.add_argument(
+        "--client-id",
+        default=None,
+        help="Explicit catalog client_id for CATfctEditorAssistant",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Force clean rebuild of .CATfct catalogs from .osm (regenerates #uuid)",
+    )
     # mkmk options are positional values that begin with '-'. parse_known_args
     # keeps the documented `build.py <workspace> -a` form usable without
     # requiring callers to know argparse's `--` escape convention.
@@ -1578,12 +3099,31 @@ def main():
             parser.error("unrecognized arguments: " + " ".join(unknown))
         args.options = unknown[0]
 
+    ws_target = Path(args.workspace).resolve()
+    if args.compile_catalogs:
+        cat_res = compile_osm_catalogs(
+            ws_target,
+            client_id=args.client_id,
+            force=args.force,
+        )
+        if cat_res.get("ok") and cat_res.get("status") != "no_osm":
+            sync_res = sync_runtime_view(ws_target)
+            cat_res["sync"] = sync_res
+            if not sync_res.get("ok", True):
+                cat_res["ok"] = False
+                cat_res["status"] = "failed"
+                cat_res.setdefault("errors", []).extend(sync_res.get("errors", []))
+        output_json(cat_res, exit_code=0 if cat_res.get("ok") else 1)
+        return
+
     result = build_workspace(
-        Path(args.workspace).resolve(), args.options, args.timeout,
+        ws_target, args.options, args.timeout,
         skip_gate=args.skip_gate,
         entrypoint="python_cli",
         orchestrated_by_kernel=False,
         target_module=args.module,
+        catalog_client_id=args.client_id,
+        force_catalog=args.force,
     )
     if not args.full_output:
         result = slim_result_for_cli(result)
