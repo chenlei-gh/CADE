@@ -35,3 +35,21 @@ capabilities:
       - intents/objects.py
     note: B28 verified unavailable; current feature templates depend on nonexistent APIs.
       See knowledge/failure_patterns/fp_template_feature_apis.md.
+
+  develop_form_feature:
+    status: active
+    implementation:
+      - form_feature_developer.py
+    note: Production-grade Mechanical Form Feature generator (Mode A: PartBody solid history).
+
+  develop_tool_object:
+    status: active
+    implementation:
+      - tool_object_developer.py
+    note: Production-grade Independent Tool Object generator (Mode B: Part-root mount).
+
+  develop_custom_tool:
+    status: active
+    implementation:
+      - mount_selector.py
+    note: Unified dual-mode tool mount selector facade (explicit partbody vs part routing).

@@ -261,25 +261,25 @@ flowchart LR
 ### Phase 3：实体特征规范模板与生成引擎（CAA Feature Developer）
 **目标**：替换已失效的旧 feature 模板，构建算法与特征解耦的代码生成管道。
 
-* [ ] **MFF-3.1**：设计并编写 **A 类**标准模板集（放置于 `templates/form_feature/`，暂保留旧 `templates/feature/` 熔断标识以免影响旧回归测试）：
-  * `FormFeature.osm.tpl`（继承 `MechanicalFormFeature#12@MechMod.feat`，定义输入参数）
+* [x] **MFF-3.1**：设计并编写 **A 类**标准模板集（放置于 `templates/form_feature/`，暂保留旧 `templates/feature/` 熔断标识以免影响旧回归测试）：
+  * `FormFeature.osm.tpl`（继承 `MechanicalFormFeature#65@MechMod.feat`，定义输入参数）
   * `FormFeature.dico.tpl`（仅注册 `CATIBuild`、`CATIBuildShape`、`CATIShapeFeatureProperties` 等 U4/U5 接口）
   * `FormFeatureAlgorithm.h.tpl` / `.cpp.tpl`（纯拓扑/几何计算算法层，解耦特征框架，产出局部体 Topo C）
   * `FormFeatureBuildShape.h.tpl` / `.cpp.tpl`（`CATIBuildShape` 实现，调用算法层并写入 `BoolOper=0` 报告）
   * `FormFeatureBuild.h.tpl` / `.cpp.tpl`（`CATIBuild` 实现，含首特征与后续特征双分支）
   * `FormFeatureProperties.h.tpl` / `.cpp.tpl`（`CATMmrShapeFeaturePropertiesAdapter` 派生）
   * `FormFeatureCreateCmd.h.tpl` / `.cpp.tpl`（实例化 `CATOsmSUHandler` + `InsertInProceduralView` + 属性赋值）
-* [ ] **MFF-3.2**：开发 `skills/form_feature_developer.py`（A 类），支持生成完整模块骨架，自动注入经 B28 验证的 `IdentityCard.xml` 前置框架与 `Imakefile.mk` 的 `LINK_WITH`（取值源：`knowledge/infrastructure/b28_link_with.md` 3.1 节）。
-* [ ] **MFF-3.2b**：设计并编写 **B 类**标准模板集（放置于 `templates/tool_object/`）：
+* [x] **MFF-3.2**：开发 `skills/form_feature_developer.py`（A 类），支持生成完整模块骨架，自动注入经 B28 验证的 `IdentityCard.xml` 前置框架与 `Imakefile.mk` 的 `LINK_WITH`（取值源：`knowledge/infrastructure/b28_link_with.md` 3.1 节）。
+* [x] **MFF-3.2b**：设计并编写 **B 类**标准模板集（放置于 `templates/tool_object/`）：
   * `ToolObject.osm.tpl`（派生 `MechanicalSet` 或 `MechanicalElement`，带自定义属性）
   * `ToolObject.dico.tpl`（仅注册 `CATINavigateObject`、`CATIParmPublisher`、可选 `CATI3DGeoVisu` / `CATIVisProperties`；**禁止**注册 `CATIBuildShape`/`CATIBuild`）
   * `ToolObjectNavigate.h.tpl` / `.cpp.tpl`（`CATINavigateObject` 实现，控制子节点展示）
-  * `ToolObjectVisu.h.tpl` / `.cpp.tpl`（可选，`CATI3DGeoVisu`；默认无几何则可不生成）
   * `ToolObjectCreateCmd.h.tpl` / `.cpp.tpl`（`CATOsmSUHandler::Instanciate` + `CATIDescendants::Append` 到 Part 根节点 + 失败回滚 `LifeCycleObject_var(...)->remove()`）
-* [ ] **MFF-3.2c**：开发 `skills/tool_object_developer.py`（B 类），复用 `b28_link_with.md` 3.2 节的 `LINK_WITH`。
-* [ ] **MFF-3.2d**：实现**双模式统一门面**：单一入口接受 `mount_mode ∈ {partbody, part}`，根据工具性质路由到 A/B 生成器；**禁止**将无几何工具默认为 A 类。
-* [ ] **MFF-3.3**：在 `skills/kernel.py`、`capabilities.yaml`、`skills/lifecycle.yaml` 中登记新能力 `develop_form_feature`、`develop_tool_object`（状态 `active`），更新 `SKILL.md` 文档路由。
-* [ ] **MFF-3.4**：编写 `tests/` 针对**两个**生成引擎的静态测试（含“B 类模板不得含 `CATIBuildShape`”的反向断言）与 `build_gate.py` 集成检查，并通过 `tools/check_capabilities.py`。
+  * `ToolObjectImakefile.mk.tpl` / `ToolObjectIdentityCard.xml.tpl`（经 B28 验证的前置与库清单）
+* [x] **MFF-3.2c**：开发 `skills/tool_object_developer.py`（B 类），复用 `b28_link_with.md` 3.2 节的 `LINK_WITH`。
+* [x] **MFF-3.2d**：实现**双模式统一门面**（`skills/mount_selector.py`）：单一入口接受 `mount_mode ∈ {partbody, part}`，根据工具性质路由到 A/B 生成器；**禁止**将无几何工具默认为 A 类。
+* [x] **MFF-3.3**：在 `skills/kernel.py`、`capabilities.yaml`、`skills/lifecycle.yaml` 中登记新能力 `develop_form_feature`、`develop_tool_object`、`develop_custom_tool`（状态 `active`），更新 `SKILL.md` 文档路由。
+* [x] **MFF-3.4**：编写 `tests/` 针对**两个**生成引擎与门面的静态测试（含“B 类模板不得含 `CATIBuildShape`”的反向断言）与双模式共存测试，并通过 `tools/check_capabilities.py`。
 
 **Phase 3 验收标准**：
 * 生成一套完整的测试实体特征模块（A 类）与一套工具对象模块（B 类）到隔离原型工作区（不污染正式工程）；

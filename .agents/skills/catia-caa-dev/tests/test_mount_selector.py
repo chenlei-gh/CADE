@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""
+Unit Tests for CATIA CAA Tool Mount Selector Facade (MFF-3.2d)
+==============================================================
+Tests `mount_selector.py::generate_custom_tool` and `list_supported_mount_modes`.
+Verifies strict explicit mode routing, coexistence of Mode A & Mode B
+in a single workspace, and non-guessing error boundaries.
+"""
+
+from pathlib import Path
+import sys
+import tempfile
+
+SKILL_ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(SKILL_ROOT / "skills"))
+
+from mount_selector import (  # noqa: E402
+    generate_custom_tool,
+    list_supported_mount_modes,
+)
+
+
+total = passed = 0
+
+
+def test(name, fn):
+    global total, passed
+    total += 1
+    try:
+        fn()
+        passed += 1
+        print(f"  PASS: {name}")
+    except Exception as e:
+        print(f"  FAIL: {name} - {e}")
+        import traceback
+        traceback.print_exc()
+
+
+def test_list_supported_mount_modes():
+    modes = list_supported_mount_modes()
+    assert "partbody" in modes
+    assert "part" in modes
+    assert len(modes) == 2
+
+
+def test_route_mode_a_partbody():
+    res = generate_custom_tool(
+        workspace_dir="/mock",
+        name="CAAPartBodyFeature",
+        mount_mode="partbody",
+        dry_run=True,
+    )
+    assert res["ok"] is True
+    assert res["mount_mode"] == "partbody"
+    assert "CATIBuild" in res["interfaces"]
+    assert "CATIBuildShape" in res["interfaces"]
+
+
+def test_route_mode_b_part():
+    res = generate_custom_tool(
+        workspace_dir="/mock",
+        name="CAAPartRootTool",
+        mount_mode="part",
+        dry_run=True,
+    )
+    assert res["ok"] is True
+    assert res["mount_mode"] == "part"
+    assert "CATINavigateObject" in res["interfaces"]
+    assert "CATIBuild" not in res["interfaces"]
+    assert "CATIBuildShape" not in res["interfaces"]
+
+
+def test_strict_rejection_of_unspecified_or_invalid_modes():
+    # None
+    try:
+        generate_custom_tool("/mock", "TestTool", mount_mode=None)  # type: ignore
+        assert False, "Should raise ValueError on None"
+    except ValueError as e:
+        assert "forbidden" in str(e).lower() or "explicit" in str(e).lower()
+
+    # Empty string
+    try:
+        generate_custom_tool("/mock", "TestTool", mount_mode="")
+        assert False, "Should raise ValueError on empty string"
+    except ValueError as e:
+        assert "explicitly specified" in str(e)
+
+    # Invalid mode string
+    try:
+        generate_custom_tool("/mock", "TestTool", mount_mode="unknown_mode")
+        assert False, "Should raise ValueError on unknown mode"
+    except ValueError as e:
+        assert "Unsupported mount_mode 'unknown_mode'" in str(e)
+
+
+def test_coexistence_in_single_workspace():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # 1. Mount Mode A (PartBody Feature)
+        res_a = generate_custom_tool(
+            workspace_dir=tmpdir,
+            name="CAADateStampSolid",
+            mount_mode="partbody",
+            framework_name="CAAMechanicalFw",
+            module_name="CAADateStampMod.m",
+            catalog_name="CAADateStampCatalog",
+        )
+        assert res_a["ok"] is True
+
+        # 2. Mount Mode B (Part Root Tool Object)
+        res_b = generate_custom_tool(
+            workspace_dir=tmpdir,
+            name="CAADateStampSettings",
+            mount_mode="part",
+            framework_name="CAAToolsFw",
+            module_name="CAASettingsMod.m",
+            catalog_name="CAASettingsCatalog",
+        )
+        assert res_b["ok"] is True
+
+        ws = Path(tmpdir)
+        # Check both frameworks exist independently
+        assert (ws / "CAAMechanicalFw" / "CAADateStampMod.m" / "LocalInterfaces" / "CAADateStampSolidBuild.h").is_file()
+        assert (ws / "CAAToolsFw" / "CAASettingsMod.m" / "LocalInterfaces" / "CAADateStampSettingsNavigate.h").is_file()
+
+        # Both OSM catalogs exist
+        assert (ws / "CAAMechanicalFw" / "CNext" / "resources" / "osm" / "CAADateStampCatalog.osm").is_file()
+        assert (ws / "CAAToolsFw" / "CNext" / "resources" / "osm" / "CAASettingsCatalog.osm").is_file()
+
+
+def main():
+    print("Running test_mount_selector...")
+    test("List supported mount modes", test_list_supported_mount_modes)
+    test("Route to Mode A (partbody)", test_route_mode_a_partbody)
+    test("Route to Mode B (part)", test_route_mode_b_part)
+    test("Strict rejection of unspecified or invalid modes", test_strict_rejection_of_unspecified_or_invalid_modes)
+    test("Coexistence of Mode A & B in single workspace", test_coexistence_in_single_workspace)
+
+    print(f"\nMount Selector Facade: {passed}/{total} tests passed.")
+    return passed == total
+
+
+if __name__ == "__main__":
+    if not main():
+        sys.exit(1)

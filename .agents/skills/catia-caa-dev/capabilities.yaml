@@ -386,3 +386,42 @@ capabilities:
       cli: cade health [workspace]
       python: build.validate_workspace
     note: python binding 只覆盖 workspace 校验；环境诊断见 build.diagnose_environment
+
+  # ── 实体特征与工具对象生成 (MFF Phase 3) ──
+  - name: develop_form_feature
+    description: 生成 CATIA CAA Mechanical Form Feature 原生实体特征模块（Mode A：挂载于 PartBody 实体历史链）
+    triggers:
+      - 实体特征
+      - 原生实体特征
+      - form feature
+      - mechanical form feature
+      - PartBody特征
+      - PartBody挂载
+    bindings:
+      python: form_feature_developer.generate_form_feature
+    note: 遵循 Clean Architecture 算法与特征解耦，生成 StartUp、BuildShape(Topo C)、Build(Topo B 首特征/后续特征)、Properties、CreateCmd 与 OSM/DICO。
+
+  - name: develop_tool_object
+    description: 生成 CATIA CAA 独立工具对象模块（Mode B：挂载于 Part 根节点，不参与实体历史链）
+    triggers:
+      - 工具对象
+      - Part根节点挂载
+      - 独立工具
+      - tool object
+      - mechanical set
+      - mechanical element
+    bindings:
+      python: tool_object_developer.generate_tool_object
+    note: 挂载于 Part 根节点，派生 MechanicalSet 或 MechanicalElement，严格禁止实现 CATIBuild/CATIBuildShape。
+
+  - name: develop_custom_tool
+    description: 统一自定义工具生成门面（按 mount_mode 严格路由至 PartBody 实体特征或 Part 独立工具）
+    triggers:
+      - 自定义工具
+      - 双模式挂载
+      - 模型树挂载
+      - custom tool
+      - mount tool
+    bindings:
+      python: mount_selector.generate_custom_tool
+    note: 必须显式指定 mount_mode 为 'partbody' 或 'part'，严禁隐式猜测。

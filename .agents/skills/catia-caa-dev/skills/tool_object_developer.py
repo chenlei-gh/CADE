@@ -1,0 +1,222 @@
+# COPYRIGHT DASSAULT SYSTEMES / CADE 2026
+"""
+CATIA CAA Independent Tool Object Developer (Mode B)
+===================================================
+Generates production-grade CATIA V5 Independent Tool Object modules mounted
+under the Part root node (outside PartBody).
+
+Key architectural boundaries:
+  - Startup inherits `MechanicalSet#129` or `MechanicalElement#127`
+  - NEVER implements `CATIBuild` or `CATIBuildShape` (strictly non-topological)
+  - NEVER derives `CATIShapeFeatureProperties`
+  - Mounts to Part root node via `CATIDescendants::Append`
+  - SpecTree visualization managed via `CATINavigateObject`
+  - Imakefile.mk uses verified B28 LINK_WITH set (b28_link_with.md 3.2, topological operators excluded)
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+
+TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates" / "tool_object"
+
+
+def _read_template(template_name: str) -> str:
+    tpl_path = TEMPLATE_DIR / template_name
+    if not tpl_path.is_file():
+        raise FileNotFoundError(f"Tool object template not found: {tpl_path}")
+    return tpl_path.read_text(encoding="utf-8")
+
+
+def _sanitize_name(name: str) -> str:
+    if not name or not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", name):
+        raise ValueError(f"Invalid tool name '{name}': must be valid C++ identifier.")
+    return name
+
+
+def generate_tool_object(
+    workspace_dir: str | Path,
+    tool_name: str,
+    framework_name: Optional[str] = None,
+    module_name: Optional[str] = None,
+    catalog_name: Optional[str] = None,
+    client_id: Optional[str] = None,
+    tool_type: str = "set",
+    parameters: Optional[List[Dict[str, Any]]] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Generates a complete, verified CATIA CAA Part-Root Tool Object (Mode B).
+
+    Args:
+        workspace_dir: Root workspace directory path.
+        tool_name: Name of the tool object (e.g. CADEToolConfig).
+        framework_name: Optional framework name (default: <tool_name>Fw).
+        module_name: Optional module name (default: <tool_name>Mod.m).
+        catalog_name: Catalog name for OSM/CATfct (default: <tool_name>Catalog).
+        client_id: Client ID for CATOsmSUHandler (default: <tool_name>ClientId).
+        tool_type: "set" (MechanicalSet) or "element" (MechanicalElement).
+        parameters: List of configuration parameter dicts.
+        dry_run: If True, returns generation plan without writing files.
+
+    Returns:
+        Dict with status, generated files list, mount_mode, and interface manifest.
+    """
+    tool_name = _sanitize_name(tool_name)
+    fw_name = _sanitize_name(framework_name) if framework_name else f"{tool_name}Fw"
+    mod_name = module_name if module_name else f"{tool_name}Mod.m"
+    if not mod_name.endswith(".m"):
+        mod_name = f"{mod_name}.m"
+    cat_name = catalog_name if catalog_name else f"{tool_name}Catalog"
+    cid = client_id if client_id else f"{tool_name}ClientId"
+
+    if tool_type not in ("set", "element"):
+        raise ValueError(f"Invalid tool_type '{tool_type}': must be either 'set' or 'element'.")
+
+    if tool_type == "set":
+        startup_index = "129"
+        base_ref = "#subsuOf(`MechanicalSet`#129@`MechMod.feat`)"
+        backup_ref = "`MechanicalSet`@`MechMod.feat`"
+        super_type = "MechanicalSet#129@MechMod.feat"
+    else:
+        startup_index = "127"
+        base_ref = "#subsuOf(`MechanicalElement`#127@`MechMod.feat`)"
+        backup_ref = "`MechanicalElement`@`MechMod.feat`"
+        super_type = "MechanicalElement#127@MechMod.feat"
+
+    params = parameters or [
+        {"name": "ToolEnabled", "type": "int", "default": 1, "comment": "Enable/Disable flag"},
+        {"name": "ConfigVersion", "type": "string", "default": "1.0", "comment": "Tool configuration version"},
+    ]
+
+    osm_attrs = []
+    init_attrs = []
+
+    for p in params:
+        p_name = _sanitize_name(p["name"])
+        p_type = p.get("type", "int")
+        p_def = p.get("default", 0)
+
+        if p_type == "int":
+            osm_attrs.append(f"      int `{p_name}` = {int(p_def)} #in")
+            init_attrs.append(
+                f"    {{\n"
+                f"      CATISpecAttribute* pAttr = piAttrAccess->GetAttribute(\"{p_name}\");\n"
+                f"      if (pAttr) {{\n"
+                f"        pAttr->SetInteger({int(p_def)});\n"
+                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      }}\n"
+                f"    }}"
+            )
+        elif p_type == "string":
+            osm_attrs.append(f"      string `{p_name}` = \"{p_def}\" #in")
+            init_attrs.append(
+                f"    {{\n"
+                f"      CATISpecAttribute* pAttr = piAttrAccess->GetAttribute(\"{p_name}\");\n"
+                f"      if (pAttr) {{\n"
+                f"        pAttr->SetString(\"{p_def}\");\n"
+                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      }}\n"
+                f"    }}"
+            )
+        elif p_type == "double":
+            osm_attrs.append(f"      double `{p_name}` = {float(p_def)} #in")
+            init_attrs.append(
+                f"    {{\n"
+                f"      CATISpecAttribute* pAttr = piAttrAccess->GetAttribute(\"{p_name}\");\n"
+                f"      if (pAttr) {{\n"
+                f"        pAttr->SetDouble({float(p_def)});\n"
+                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      }}\n"
+                f"    }}"
+            )
+
+    str_osm_attrs = "\n".join(osm_attrs)
+    str_init_attrs = "\n".join(init_attrs)
+    mod_pure_name = mod_name[:-2] if mod_name.endswith(".m") else mod_name
+
+    files_to_generate: Dict[str, str] = {}
+
+    # 1. IdentityCard.xml
+    ic_content = _read_template("ToolObjectIdentityCard.xml.tpl")
+    files_to_generate[f"{fw_name}/IdentityCard/IdentityCard.xml"] = ic_content
+
+    # 2. Imakefile.mk
+    imake_content = _read_template("ToolObjectImakefile.mk.tpl")
+    files_to_generate[f"{fw_name}/{mod_name}/Imakefile.mk"] = imake_content
+
+    # 3. Dictionary (strictly CATINavigateObject + CATIParmPublisher)
+    dico_tpl = _read_template("ToolObject.dico.tpl")
+    dico_content = (
+        dico_tpl.replace("{{TOOL_NAME}}", tool_name)
+        .replace("{{MODULE_NAME}}", mod_pure_name)
+    )
+    files_to_generate[f"{fw_name}/CNext/code/dictionary/{fw_name}.dico"] = dico_content
+
+    # 4. OSM
+    osm_tpl = _read_template("ToolObject.osm.tpl")
+    osm_content = (
+        osm_tpl.replace("{{CATALOG_NAME}}", cat_name)
+        .replace("{{TOOL_NAME}}", tool_name)
+        .replace("{{STARTUP_INDEX}}", startup_index)
+        .replace("{{BASE_STARTUP_REF}}", base_ref)
+        .replace("{{BACKUP_STARTUP_REF}}", backup_ref)
+        .replace("{{OSM_ATTRIBUTES}}", str_osm_attrs)
+    )
+    files_to_generate[f"{fw_name}/CNext/resources/osm/{cat_name}.osm"] = osm_content
+
+    # 5. Navigate Header & Source
+    nav_h_tpl = _read_template("ToolObjectNavigate.h.tpl")
+    nav_h = nav_h_tpl.replace("{{TOOL_NAME}}", tool_name)
+    files_to_generate[f"{fw_name}/{mod_name}/LocalInterfaces/{tool_name}Navigate.h"] = nav_h
+
+    nav_cpp_tpl = _read_template("ToolObjectNavigate.cpp.tpl")
+    nav_cpp = nav_cpp_tpl.replace("{{TOOL_NAME}}", tool_name)
+    files_to_generate[f"{fw_name}/{mod_name}/src/{tool_name}Navigate.cpp"] = nav_cpp
+
+    # 6. CreateCmd Header & Source
+    cmd_h_tpl = _read_template("ToolObjectCreateCmd.h.tpl")
+    cmd_h = cmd_h_tpl.replace("{{TOOL_NAME}}", tool_name)
+    files_to_generate[f"{fw_name}/{mod_name}/LocalInterfaces/{tool_name}CreateCmd.h"] = cmd_h
+
+    cmd_cpp_tpl = _read_template("ToolObjectCreateCmd.cpp.tpl")
+    cmd_cpp = (
+        cmd_cpp_tpl.replace("{{TOOL_NAME}}", tool_name)
+        .replace("{{CATALOG_NAME}}", cat_name)
+        .replace("{{CLIENT_ID}}", cid)
+        .replace("{{CMD_INIT_TOOL_ATTRS}}", str_init_attrs)
+    )
+    files_to_generate[f"{fw_name}/{mod_name}/src/{tool_name}CreateCmd.cpp"] = cmd_cpp
+
+    root_path = Path(workspace_dir)
+    generated_paths: List[str] = []
+
+    if not dry_run:
+        for rel_path, content in files_to_generate.items():
+            full_path = root_path / rel_path
+            full_path.parent.mkdir(parents=True, exist_ok=True)
+            full_path.write_text(content, encoding="utf-8")
+            generated_paths.append(str(full_path))
+    else:
+        generated_paths = [str(root_path / rel) for rel in files_to_generate.keys()]
+
+    return {
+        "ok": True,
+        "mount_mode": "part",
+        "tool_name": tool_name,
+        "framework_name": fw_name,
+        "module_name": mod_name,
+        "catalog_name": cat_name,
+        "tool_type": tool_type,
+        "super_type": super_type,
+        "interfaces": [
+            "CATINavigateObject",
+            "CATIParmPublisher",
+        ],
+        "files_generated": generated_paths,
+        "files_count": len(generated_paths),
+        "dry_run": dry_run,
+    }

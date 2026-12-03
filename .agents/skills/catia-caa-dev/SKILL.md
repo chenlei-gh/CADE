@@ -1374,6 +1374,9 @@ python tests/test_master.py --quick
 │   ├── diagnostics.py                # Diagnostics + FixPlan
 │   ├── refactor.py                   # 安全重构
 │   ├── generator.py                  # 代码生成器
+│   ├── form_feature_developer.py     # Mode A 实体特征生成器 (MFF Phase 3)
+│   ├── tool_object_developer.py      # Mode B 独立工具对象生成器 (MFF Phase 3)
+│   ├── mount_selector.py             # 双模式模型树挂载门面 (MFF Phase 3)
 │   ├── meta_model.py                 # Rich Domain Model (8 实体)
 │   ├── analyzer.py                   # 工作区分析器
 │   ├── changeset.py                  # Writer/变更集管理
@@ -1428,6 +1431,8 @@ python tests/test_master.py --quick
 │   ├── dialog/
 │   ├── workbench/
 │   ├── feature/
+│   ├── form_feature/                 # Mode A 实体特征模板 (StartUp, Build, BuildShape, Algorithm)
+│   ├── tool_object/                  # Mode B 独立工具模板 (StartUp, Navigate, CreateCmd)
 │   └── ...                           # 另有根级 IInterface.* / Component.*
 │
 ├── catalog/                           # 全局索引
