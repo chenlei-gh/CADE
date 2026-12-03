@@ -68,6 +68,11 @@ Kernel 检索时自动展开：用户搜 "倒角" → 匹配 chamfer, bevel, edg
 | 命令 | command, CATStateCommand, state machine, toolbar |
 | 开发/开发教程 | tutorial, example, develop, guide |
 | 特征/创建特征 | feature, StartUp, spec object, CATISpecObject |
+| 实体特征/原生特征/特征历史链 | MechanicalFormFeature, form feature, solid feature, ShapeFeatureBody, TopoA, TopoB, TopoC, ResultIN, ResultOUT, BuildShape, Build |
+| 树挂载/挂树/模型树 | InsertInProceduralView, CATIPrtProceduralView, CATIDescendants, Append, PartBody, Part 根节点, SpecTree |
+| 工具对象/非几何特征 | MechanicalSet, MechanicalElement, tool object, 分析工具, 配置工具, 检查记录 |
+| 目录/StartUp 定义 | osm, CATfct, CATfctEditorAssistant, catalog, catalog_manager, backup_startup |
+| 链接库/链接失败 | LINK_WITH, lib, LNK1104, 库名漂移, B28 |
 
 ## 索引
 
@@ -163,6 +168,10 @@ Kernel 检索时自动展开：用户搜 "倒角" → 匹配 chamfer, bevel, edg
 | mecmod.container_lookup | knowledge/mecmod/container_lookup.md | container, ListMembersHere, GeometricalSet, CATIAlias | CATIContainer, CATIAlias | R19+ |
 | mecmod.reference_planes | knowledge/mecmod/reference_planes.md | reference plane, datum plane, 基准面, origin, GetReferencePlanes | CATIPrtPart, CATIPrtContainer | R19+ |
 | mecmod.vis_properties_hierarchy | knowledge/mecmod/vis_properties_hierarchy.md | visualization, color, BRep Face, override, 属性覆盖 | CATIVisProperties, Selection | R28 |
+| mecmod.mechanical_form_feature | knowledge/mecmod/mechanical_form_feature.md | MechanicalFormFeature, form feature, 实体特征, 原生特征, TopoA, TopoB, TopoC, ResultIN, ResultOUT, PartBody, 特征历史链 | CATIBuildShape, CATIBuild, CATIShapeFeatureProperties, CATIPrtProceduralView | R19+ |
+| mecmod.form_feature_build_guide | knowledge/mecmod/form_feature_build_guide.md | BuildShape, Build, 首特征, 后续特征, 布尔运算, 过程报告, CATCreateDynBoolean | CATIBuildShape, CATIBuild, CATCreateDynBoolean | R19+ |
+| mecmod.osm_catalog_and_insertion | knowledge/mecmod/osm_catalog_and_insertion.md | osm, CATfct, catalog, StartUp, 树挂载, PartBody, InsertInProceduralView | CATOsmSUHandler, CATIPrtProceduralView, CATIPrtPart | R19+ |
+| mecmod.mechanical_set_and_element | knowledge/mecmod/mechanical_set_and_element.md | MechanicalSet, MechanicalElement, Part 根节点, 工具对象, B类挂载, 非几何特征, SpecTree, 持久化, CATIDescendants, Append | CATIDescendants, CATINavigateObject, CATIParmPublisher, CATI3DGeoVisu | R19+ |
 | part.fillet | knowledge/part/fillet.md | fillet, radius, blend | CATIFillet | R19+ |
 | part.hole | knowledge/part/hole.md | hole, diameter, depth, counterbore | CATIHole | R19+ |
 | part.chamfer | knowledge/part/chamfer.md | chamfer, bevel, angle | CATIChamfer | R19+ |
@@ -187,6 +196,7 @@ Kernel 检索时自动展开：用户搜 "倒角" → 匹配 chamfer, bevel, edg
 | infra.code_style | knowledge/infrastructure/code_style.md | code style, organization, module layout | CATDeclareClass | R19+ |
 | infra.error_handling | knowledge/infrastructure/error_handling.md | error, HRESULT, CHECK_ARGS, IF_FAILED_RETURN | HRESULT, CATError | R19+ |
 | infra.imakefile_advanced | knowledge/infrastructure/imakefile_advanced.md | imakefile, LINK_WITH, BUILT_OBJECT_TYPE | | R19+ |
+| infra.b28_link_with | knowledge/infrastructure/b28_link_with.md | LINK_WITH, B28, lib, imakefile, 链接库, 库名漂移, MecModItf, CATCGMGeoMath, CATNewTopologicalObjects | | R28 |
 | infra.lifecycle | knowledge/infrastructure/lifecycle_patterns.md | lifecycle, activate, desactivate, cleanup | CATStateCommand | R19+ |
 | infra.memory | knowledge/infrastructure/memory_management.md | memory, AddRef, Release, leak, smart pointer | CATBaseUnknown, AddRef | R19+ |
 | infra.naming | knowledge/infrastructure/naming_conventions.md | naming, convention, prefix, suffix | | R19+ |

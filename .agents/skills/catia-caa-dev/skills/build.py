@@ -334,6 +334,26 @@ def sync_runtime_view(workspace_path: Path, arch: str = "win_b64") -> dict:
                 if not dst.exists() or dst.read_bytes() != f.read_bytes():
                     shutil.copy2(f, dst)
                 synced.append(f"icons/{rel.as_posix()}")
+        # Feature catalogs. CATIA resolves a StartUp's catalog by searching
+        # every entry of CATGraphicPath for `<catalog>.CATfct`; a workspace
+        # catalog that never reaches the Runtime View is therefore invisible
+        # to `CATOsmSUHandler` at run time and the instantiation fails with a
+        # bare NOT_FOUND. Only the top level is synced — `graphic/icons/` is
+        # already handled above and must not be walked twice.
+        catalog_src = cnext / "resources" / "graphic"
+        if catalog_src.exists():
+            catalog_dst = rv / "resources" / "graphic"
+            catalog_dst.mkdir(parents=True, exist_ok=True)
+            for f in sorted(catalog_src.iterdir()):
+                if not f.is_file() or f.suffix.lower() not in (".catfct", ".osm"):
+                    continue
+                dst = catalog_dst / f.name
+                # Content compare, not mtime: a catalog is a binary blob whose
+                # mtime is meaningless after a git checkout, and a stale
+                # catalog reproduces as "StartUp not found" at run time.
+                if not dst.exists() or dst.read_bytes() != f.read_bytes():
+                    shutil.copy2(f, dst)
+                synced.append(f"catalog/{f.name}")
     return {"synced": synced, "errors": errors, "ok": len(errors) == 0}
 
 

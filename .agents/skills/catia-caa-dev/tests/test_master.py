@@ -25,7 +25,8 @@ SUITES = {
     # ── L1: Unit Tests ──
     "L1-1 Unit (49)": "test_full_integration.py",
     "L1-2 Icons (14)": "test_icons.py",
-    "L1-3 Token Audit": "test_token_audit.py",
+    "L1-3 Feature Catalog Sync": "test_feature_catalog_sync.py",
+    "L1-4 Token Audit": "test_token_audit.py",
     # ── L2: Integration — Feature modules ──
     "L2-1 Dependency Graph": "test_phase1_enhancements.py",
     "L2-2 Intent Layer": "test_phase2_intents.py",

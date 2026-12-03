@@ -10,6 +10,66 @@
 
 ## [未发布]
 
+### 📦 Phase 2 / MFF-2.2 + MFF-2.4：Feature Catalog 同步进 Runtime View
+
+**背景**：CATIA 通过扫描 `CATGraphicPath` 的每个条目寻找 `<catalog>.CATfct` 来解析 StartUp。
+工作区 `CNext/resources/graphic/*.CATfct` 若从不同步到 Runtime View，`CATOsmSUHandler::Instanciate`
+只会在运行时抛出无提示的 NOT_FOUND（GAP-04）。
+
+**变更**
+
+| 文件 | 变更 |
+|---|---|
+| `skills/build.py` | `sync_runtime_view()` 新增 catalog 分支：同步 `CNext/resources/graphic/` **顶层** `*.CATfct` 与 `*.osm` 到 `<root>/win_b64/resources/graphic/`，按字节内容比对（与 `batchdesc`/`icons` 一致，不用 mtime） |
+| `tests/test_feature_catalog_sync.py` | 新增 13 项断言：落盘、字节一致、内容变更刷新、幂等、只扫顶层（不吞 `icons/`、不吞非 catalog 文件） |
+| `tests/test_master.py` | 注册为 `L1-3 Feature Catalog Sync` |
+| `README.md` / `tests/README.md` | 套件计数 68→69（quick）/ 69→70（total） |
+| `docs/architecture/ROADMAP-...md` | MFF-2.2 / MFF-2.4 勾选完成，MFF-2.1 记录攻坚进度 |
+| `knowledge/mecmod/osm_catalog_and_insertion.md` | 新增 4.2b「写链路攻坚记录」 |
+
+**MFF-2.1 进展（诚实边界）**
+
+- **读链路已打通（E2-实测）**：`-describe-as-osm` 在按 CATEnv 全量变量（含 `CSIDL_*` 展开）+ `CATGraphicPath` 前置源目录时稳定 `RC=0`。
+- **写链路仍未打通（E2-实测）**：`-create-new-catalog` 恒 `RC=18`、`-update-catalog` 恒 `RC=8/18`，内层断言 `oCatalogSavePath.IsCatalog()` / `CATOsmCreateNewCatalog.cpp:195 catalogData`。
+- **新增硬事实**：工作区 client id 是 `CADEDS`（base64 `Q0FERURT` 解码，非 `SAMPLES`）；catalog 内部 `document` 名必须与文件名严格一致；`CSIDL_*` 必须由调用方展开。
+- **已排除**：7 种 client id 猜测、目录布局/shape、`-into-directory` 各种组合、权限层（可由 `RC=1` 区分）、`mkrun -W` 通道（会破坏 NLS，使 describe 退化）、`mkodt`（是单元测试管理器）、`-v`/`-forge-catalog` 等隐藏选项。
+
+**验证**
+
+- `test_master.py --quick` **69/69**（原 68/68 基线未破，新增 1 套件）。
+- 对 `CAADateStampSolidPrototype.edu` 实跑同步：`catalog/CAADateStampSolidProto.CATfct` 等 4 个文件落盘，与源目录 `cmp` 字节完全一致。
+- Cross-reference audit **309/309 = 100%**。
+
+### 🧬 Mechanical Form Feature 与 A/B 双模式树挂载（Phase 1 知识基准）
+
+为 CADE 增加 **CATIA CAA 原生实体特征（A 类）与 Part 根节点工具对象（B 类）** 的可追溯知识基准，
+全部条目均追溯至 B28 头文件（E1）或官方示例/技术文档（E2）。
+
+**新增知识文档**
+
+| 文件 | 内容 | 证据 |
+|---|---|---|
+| `knowledge/mecmod/mechanical_form_feature.md` | StartUp / PartBody / ShapeFeatureBody / Topo A/B/C、U3/U4/U5 接口边界与误区 | E1 + E2 |
+| `knowledge/mecmod/form_feature_build_guide.md` | 按 `CAAPriEBuild.cpp` 逐段拆解首特征与后续特征双分支、过程报告、异常三段式 | E2 |
+| `knowledge/mecmod/osm_catalog_and_insertion.md` | `.osm` 真实语法、`CATfctEditorAssistant` 转换、`CATOsmSUHandler` 实例化、`InsertInProceduralView` 挂载 | E1 + E2 |
+| `knowledge/mecmod/mechanical_set_and_element.md` | **B 类**：`MechanicalSet`/`MechanicalElement` 派生、`CATIDescendants::Append` 挂载、`CATINavigateObject` 树展示、与 A 类共存 | E1 + E2 |
+| `knowledge/infrastructure/b28_link_with.md` | B28 `win_b64/code/lib` 实测库名清单，A/B 两类最小 `LINK_WITH`，旧示例磅名对照 | E1 |
+
+**关键实测修正（推翻旧结论）**
+
+- `CATNewTopologicalObjects.lib` **不存在**（只有 `NewTopologicalObjectsUUID.lib`）。
+- `CATMmiUUID.lib` **存在**（旧文档误记废弃）。
+- `MecModItf`、`CATCGMGeoMath`、`JS0CTYP`、`JS0DSPA`、`ObjectModeler`、`SpecsModeler` 均不存在。
+- `BuildShape()` 返回 `int`，`1`=成功；官方技术文章 `CAAMmrBuildIntegrating.htm` 写反了，以 `CAAPriEBuild.cpp` 为准。
+- `CATIMechanicalProperties` 方法是 `IsInactive()`，非文章所写 `IsInactivate()`。
+- `CATIShapeFeatureBody` **没有** `GetResultIN`，需用 `GetBodyINAttributes()[1]->GetSpecObject()`。
+
+**路线图**
+
+- `docs/architecture/ROADMAP-MECHANICAL-FORM-FEATURE.md` 新增：A/B 双模式能力边界表、B 类技术契约（3.4）、B1~C3 验收、GAP-08/09、Phase 1.5 / 3.2b~3.2d / 4.3b~4.3c 任务。
+- 修正原第 84 行「非挂在 Part 根下」的单向表述（重编号为 T2，语义不变）。
+
+
 ### 🔧 图标审计分档、分析结果状态与主链套件
 
 - `lint_icon_asset` 增加 `profile`。`cade` 仍要求调色板索引 0 是声明的背景色；`official` 按颜色认背景，只用于审计 B28 官方图标。生成和部署不放宽。
