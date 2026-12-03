@@ -53,3 +53,9 @@ capabilities:
     implementation:
       - mount_selector.py
     note: Unified dual-mode tool mount selector facade (explicit partbody vs part routing).
+
+  verify_form_feature:
+    status: active
+    implementation:
+      - form_feature_verifier.py
+    note: Production-grade Mechanical Form Feature & Tool Object runtime verifier (T1-T9, B1-B2, C1-C3, E1-E5).

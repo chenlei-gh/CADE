@@ -31,6 +31,7 @@ SUITES = {
     "L1-6 Form Feature Developer (Mode A)": "test_form_feature_developer.py",
     "L1-7 Tool Object Developer (Mode B)": "test_tool_object_developer.py",
     "L1-8 Mount Selector Facade": "test_mount_selector.py",
+    "L1-9 Form Feature Verifier": "test_form_feature_verifier.py",
     # ── L2: Integration — Feature modules ──
     "L2-1 Dependency Graph": "test_phase1_enhancements.py",
     "L2-2 Intent Layer": "test_phase2_intents.py",
@@ -134,6 +135,7 @@ VERIFY_STRINGS = {
     "test_form_feature_developer.py": "Form Feature Developer: 8/8 tests passed.",
     "test_tool_object_developer.py": "Tool Object Developer: 6/6 tests passed.",
     "test_mount_selector.py": "Mount Selector Facade: 5/5 tests passed.",
+    "test_form_feature_verifier.py": "Form Feature Verifier: 7/7 tests passed.",
     "test_token_audit.py": "",
     "test_phase1_enhancements.py": "Phase 1 Enhancement Tests Complete",
     "test_phase2_intents.py": "Intent Layer implementation verified",

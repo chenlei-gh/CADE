@@ -425,3 +425,16 @@ capabilities:
     bindings:
       python: mount_selector.generate_custom_tool
     note: 必须显式指定 mount_mode 为 'partbody' 或 'part'，严禁隐式猜测。
+
+  - name: verify_form_feature
+    description: CATIA CAA 原生实体特征与双模式工具深度运行时验证器（T1~T9 / B1~B2 / C1~C3 与 E1~E5 证据闭环）
+    triggers:
+      - 实体特征验证
+      - 运行实验证
+      - T1-T9
+      - form feature verify
+      - runtime form verify
+    bindings:
+      cli: python tools/verify_form_feature.py
+      python: form_feature_verifier.verify_form_feature
+    note: 执行深层运行时验证，逐项输出 T1~T9/B1~B2/C1~C3 判定与 E1~E5 证据等级，执行零替代规则。

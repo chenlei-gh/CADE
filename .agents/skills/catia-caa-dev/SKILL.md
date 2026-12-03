@@ -1377,6 +1377,7 @@ python tests/test_master.py --quick
 │   ├── form_feature_developer.py     # Mode A 实体特征生成器 (MFF Phase 3)
 │   ├── tool_object_developer.py      # Mode B 独立工具对象生成器 (MFF Phase 3)
 │   ├── mount_selector.py             # 双模式模型树挂载门面 (MFF Phase 3)
+│   ├── form_feature_verifier.py      # 实体特征与工具对象运行时验证器 (MFF Phase 4)
 │   ├── meta_model.py                 # Rich Domain Model (8 实体)
 │   ├── analyzer.py                   # 工作区分析器
 │   ├── changeset.py                  # Writer/变更集管理
@@ -1551,6 +1552,7 @@ python tests/test_master.py --quick
 │   ├── build_caadoc_index.py         # CAADoc API 索引与核实
 │   ├── build_usecase_index.py        # 官方样例存在性索引 builder
 │   ├── check_capabilities.py         # capabilities.yaml 与实现双向对账
+│   ├── verify_form_feature.py        # 实体特征与工具对象运行时深层验证 CLI (MFF Phase 4)
 │   ├── check_code_reuse.py
 │   ├── check_intent.py               # 受控资产变更的意图闸门（pre-commit/commit-msg）
 │   ├── check_nls_conventions.py

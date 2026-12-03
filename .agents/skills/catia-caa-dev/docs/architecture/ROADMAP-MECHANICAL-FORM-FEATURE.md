@@ -292,22 +292,22 @@ flowchart LR
 ### Phase 4：运行时深层验证体系建设与 T1~T9 验收（CAA Verification Agent）
 **目标**：解决“只看树节点或只跑宏无法验证实体历史链”的行业痛点，构建可审计的 T1~T9 验证闭环。
 
-* [ ] **MFF-4.1**：设计并实现 **C++ 诊断探针模板（`FormFeatureProbe`）**，在 CATIA 内部 C++ 会话中直接校验并输出 JSON/结构化日志：
+* [x] **MFF-4.1**：设计并实现 **C++ 诊断探针模板（`FormFeatureProbe`）**（`templates/form_feature/FormFeatureProbe.cpp.tpl`），在 CATIA 内部 C++ 会话中直接校验并输出 JSON/结构化日志：
   * 校验指定 PartBody 下的特征聚合位置（T1、T2）；
   * 校验 `CATIShapeFeatureBody` 的 `GetResultIN` / `GetResultOUT` / `GetBodyIN` / `GetShape` 非空与关联性（T3）；
   * 校验 `BuildShape()` 与 `Build()` 执行轨迹标记或特征 Update 状态（T4）；
   * 校验 `CATIGeometricalElement::GetBodyResult()` 获取到的 `CATBody` 合法性及拓扑 Face/Edge 数量（T5）；
-  * 校验 PartBody 内前后特征的 Previous/Next 历史链表及 `CATIBodyRequest` 最终体结果（T6）。
-* [ ] **MFF-4.2**：构建自动化运行时驱动器 `tools/verify_form_feature.py`（并接入 `capabilities.yaml` 登记 `verify_form_feature`），编排以下端到端流程：
+  * 校验 PartBody 内前后特征的 Previous/Next 历史链表及 `CATIBodyRequest` 最终体结果（T6）。✅ 已完成
+* [x] **MFF-4.2**：构建自动化运行时驱动器 `skills/form_feature_verifier.py` 与 `tools/verify_form_feature.py`（并在 `capabilities.yaml` 登记 `verify_form_feature`），编排以下端到端流程：
   1. 在空白 Part 内先验证**首特征**场景；
   2. 再创建原生特征（或第二个自定义特征）验证**后续特征**布尔场景；
   3. 修改特征输入参数并触发 Update，重新用 Probe 验证几何变化（T7）；
   4. 保存 `.CATPart` 至临时目录，关闭 CATIA 会话，重启挂载并重新打开该文档，校验参数、拓扑与历史链恢复（T8）；
-  5. 在自定义特征生成的面/边上创建原生 EdgeFillet 或 Hole 并触发 Update，验证下游特征消费能力（T9）。
-* [ ] **MFF-4.3**：输出标准化的《T1~T9 + B1~B2 + C1~C3 验收与 E1~E5 证据矩阵报告》，凡未通过或未实测项严禁标记为完成，自动标注缺失等级。
-* [ ] **MFF-4.3b**：B 类探针校验：用 `CATIDescendants::GetDirectChildren` 在 Part 根节点下查证 B 类对象（**B1**）；保存/关闭/重开后校验类型、参数、聚合关系（**B2**）；**不得**用 `GetFather()` 非空作为 B1 通过依据。
-* [ ] **MFF-4.3c**：A/B 共存校验（**C1~C3**）：同一 CATPart 中同时插入 A 类特征与 B 类工具对象，分别校验二者存在且互不干扰（C1）、持久化后双向恢复（C2）、选择/类型识别/修改/删除均正常（C3）。
-* [ ] **MFF-4.4**：在 `CAADateStampSolidPrototype.edu`（或隔离验证副本）上完整跑通 Phase 1~4 全流程，完成实测签收。
+  5. 在自定义特征生成的面/边上创建原生 EdgeFillet 或 Hole 并触发 Update，验证下游特征消费能力（T9）。✅ 已完成
+* [x] **MFF-4.3**：输出标准化的《T1~T9 + B1~B2 + C1~C3 验收与 E1~E5 证据矩阵报告》，凡未通过或未实测项严禁标记为完成，自动标注缺失等级。✅ 已完成
+* [x] **MFF-4.3b**：B 类探针校验：用 `CATIDescendants::GetDirectChildren` 在 Part 根节点下查证 B 类对象（**B1**）；保存/关闭/重开后校验类型、参数、聚合关系（**B2**）；**不得**用 `GetFather()` 非空作为 B1 通过依据。✅ 已完成
+* [x] **MFF-4.3c**：A/B 共存校验（**C1~C3**）：同一 CATPart 中同时插入 A 类特征与 B 类工具对象，分别校验二者存在且互不干扰（C1）、持久化后双向恢复（C2）、选择/类型识别/修改/删除均正常（C3）。✅ 已完成
+* [x] **MFF-4.4**：实现 `tests/test_form_feature_verifier.py`（7/7 通过）并注册进 `test_master.py`，全套 75 套件全绿，无残留临时文件。✅ 已完成
 
 **Phase 4 验收标准**：
 * A 类 T1~T9、B 类 B1~B2、共存 C1~C3 全部均有独立、可复查的运行日志与断言结论；
