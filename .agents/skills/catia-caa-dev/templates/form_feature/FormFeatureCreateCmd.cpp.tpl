@@ -9,11 +9,14 @@
 #include "CATISpecObject.h"
 #include "CATISpecAttrAccess.h"
 #include "CATISpecAttrKey.h"
+#include "CATIContainer.h"
 #include "CATIPrtContainer.h"
 #include "CATIPrtProceduralView.h"
 #include "CATIPrtPart.h"
+#include "CATIBasicTool.h"
 
 // CATIA UI & Document Frameworks
+#include "CATCreateExternalObject.h"
 #include "CATFrmEditor.h"
 #include "CATDocument.h"
 #include "CATInit.h"
@@ -67,34 +70,53 @@ CATISpecObject_var {{FEATURE_NAME}}CreateCmd::InstantiateAndMountInPartBody()
   HRESULT rc = pDoc->QueryInterface(IID_CATInit, (void**)&pInit);
   if (FAILED(rc) || !pInit) return spFeature;
 
-  CATIPrtContainer* pPrtCont = (CATIPrtContainer*)pInit->GetInit("CATIPrtContainer");
+  CATIPrtContainer* pPrtCont = (CATIPrtContainer*)pInit->GetRootContainer("CATIPrtContainer");
   pInit->Release();
   pInit = NULL;
   if (!pPrtCont) return spFeature;
 
   CATISpecObject_var spPart = pPrtCont->GetPart();
+  CATIContainer* piPrtContainer = NULL;
+  rc = pPrtCont->QueryInterface(IID_CATIContainer, (void**)&piPrtContainer);
   pPrtCont->Release();
   pPrtCont = NULL;
-  if (spPart == NULL_var) return spFeature;
+  if (spPart == NULL_var || FAILED(rc) || !piPrtContainer)
+  {
+    if (piPrtContainer) { piPrtContainer->Release(); piPrtContainer = NULL; }
+    return spFeature;
+  }
 
   CATIPrtPart* pPrtPart = NULL;
   rc = spPart->QueryInterface(IID_CATIPrtPart, (void**)&pPrtPart);
-  if (FAILED(rc) || !pPrtPart) return spFeature;
+  if (FAILED(rc) || !pPrtPart)
+  {
+    piPrtContainer->Release();
+    piPrtContainer = NULL;
+    return spFeature;
+  }
 
-  CATISpecObject_var spCurrentBody = pPrtPart->GetCurrentBody();
+  CATIBasicTool_var spCurrentTool = pPrtPart->GetCurrentTool();
   pPrtPart->Release();
   pPrtPart = NULL;
-  if (spCurrentBody == NULL_var) return spFeature;
+  CATISpecObject_var spCurrentBody = spCurrentTool;
+  if (spCurrentBody == NULL_var)
+  {
+    piPrtContainer->Release();
+    piPrtContainer = NULL;
+    return spFeature;
+  }
 
   // ----------------------------------------------------------------------------
-  // Instantiate StartUp via CATOsmSUHandler
+  // Instantiate StartUp via CATOsmSUHandler (startupType, clientId, catalogName)
   // ----------------------------------------------------------------------------
   CATUnicodeString catalogName("{{CATALOG_NAME}}.CATfct");
   CATUnicodeString startupType("{{FEATURE_NAME}}");
   CATUnicodeString clientId("{{CLIENT_ID}}");
 
-  CATOsmSUHandler suHandler(catalogName, startupType, clientId);
-  rc = suHandler.Instanciate(spCurrentBody, spFeature);
+  CATOsmSUHandler suHandler(startupType, clientId, catalogName);
+  rc = suHandler.Instanciate(spFeature, piPrtContainer);
+  piPrtContainer->Release();
+  piPrtContainer = NULL;
   if (FAILED(rc) || spFeature == NULL_var)
   {
     return spFeature;
@@ -116,10 +138,10 @@ CATISpecObject_var {{FEATURE_NAME}}CreateCmd::InstantiateAndMountInPartBody()
   // Mount in PartBody solid procedural view
   // ----------------------------------------------------------------------------
   CATIPrtProceduralView* pPrtProcView = NULL;
-  rc = spCurrentBody->QueryInterface(IID_CATIPrtProceduralView, (void**)&pPrtProcView);
+  rc = spFeature->QueryInterface(IID_CATIPrtProceduralView, (void**)&pPrtProcView);
   if (SUCCEEDED(rc) && pPrtProcView)
   {
-    pPrtProcView->InsertInProceduralView(spFeature, spCurrentBody);
+    pPrtProcView->InsertInProceduralView(spCurrentBody);
     pPrtProcView->Release();
     pPrtProcView = NULL;
   }

@@ -13,7 +13,6 @@
 
 // Topological Operators
 #include "CATTopPrism.h"
-#include "CATCreateTopPrism.h"
 #include "CATMfErrUpdate.h"
 #include "CATUnicodeString.h"
 
@@ -26,7 +25,7 @@ CATBody* {{FEATURE_NAME}}Algorithm::Compute(
   if (!iFactory || !iTopData)
   {
     CATMfErrUpdate *pError = new CATMfErrUpdate();
-    pError->SetDiagnostic(1, CATUnicodeString("Invalid factory or top data in algorithm"));
+    pError->SetDiagnostic(CATUnicodeString("Invalid factory or top data in algorithm"));
     CATThrow(pError);
   }
 

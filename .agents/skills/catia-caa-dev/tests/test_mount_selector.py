@@ -119,12 +119,12 @@ def test_coexistence_in_single_workspace():
 
         ws = Path(tmpdir)
         # Check both frameworks exist independently
-        assert (ws / "CAAMechanicalFw" / "CAADateStampMod.m" / "LocalInterfaces" / "CAADateStampSolidBuild.h").is_file()
-        assert (ws / "CAAToolsFw" / "CAASettingsMod.m" / "LocalInterfaces" / "CAADateStampSettingsNavigate.h").is_file()
+        assert (ws / "CAAMechanicalFw.edu" / "CAADateStampMod.m" / "LocalInterfaces" / "CAADateStampSolidBuild.h").is_file()
+        assert (ws / "CAAToolsFw.edu" / "CAASettingsMod.m" / "LocalInterfaces" / "CAADateStampSettingsNavigate.h").is_file()
 
         # Both OSM catalogs exist
-        assert (ws / "CAAMechanicalFw" / "CNext" / "resources" / "osm" / "CAADateStampCatalog.osm").is_file()
-        assert (ws / "CAAToolsFw" / "CNext" / "resources" / "osm" / "CAASettingsCatalog.osm").is_file()
+        assert (ws / "CAAMechanicalFw.edu" / "CNext" / "resources" / "graphic" / "CAADateStampCatalog.osm").is_file()
+        assert (ws / "CAAToolsFw.edu" / "CNext" / "resources" / "graphic" / "CAASettingsCatalog.osm").is_file()
 
 
 def main():

@@ -10,11 +10,13 @@
 #include "CATISpecAttrAccess.h"
 #include "CATISpecAttrKey.h"
 #include "CATIDescendants.h"
+#include "CATIContainer.h"
 #include "CATIPrtContainer.h"
 #include "CATIPrtPart.h"
 #include "LifeCycleObject.h"
 
 // CATIA UI & Document Frameworks
+#include "CATCreateExternalObject.h"
 #include "CATFrmEditor.h"
 #include "CATDocument.h"
 #include "CATInit.h"
@@ -68,25 +70,33 @@ CATISpecObject_var {{TOOL_NAME}}CreateCmd::InstantiateAndMountUnderPartRoot()
   HRESULT rc = pDoc->QueryInterface(IID_CATInit, (void**)&pInit);
   if (FAILED(rc) || !pInit) return spTool;
 
-  CATIPrtContainer* pPrtCont = (CATIPrtContainer*)pInit->GetInit("CATIPrtContainer");
+  CATIPrtContainer* pPrtCont = (CATIPrtContainer*)pInit->GetRootContainer("CATIPrtContainer");
   pInit->Release();
   pInit = NULL;
   if (!pPrtCont) return spTool;
 
   CATISpecObject_var spPart = pPrtCont->GetPart();
+  CATIContainer* piPrtContainer = NULL;
+  rc = pPrtCont->QueryInterface(IID_CATIContainer, (void**)&piPrtContainer);
   pPrtCont->Release();
   pPrtCont = NULL;
-  if (spPart == NULL_var) return spTool;
+  if (spPart == NULL_var || FAILED(rc) || !piPrtContainer)
+  {
+    if (piPrtContainer) { piPrtContainer->Release(); piPrtContainer = NULL; }
+    return spTool;
+  }
 
   // ----------------------------------------------------------------------------
-  // Instantiate B-Class StartUp via CATOsmSUHandler
+  // Instantiate B-Class StartUp via CATOsmSUHandler (startupType, clientId, catalogName)
   // ----------------------------------------------------------------------------
   CATUnicodeString catalogName("{{CATALOG_NAME}}.CATfct");
   CATUnicodeString startupType("{{TOOL_NAME}}");
   CATUnicodeString clientId("{{CLIENT_ID}}");
 
-  CATOsmSUHandler suHandler(catalogName, startupType, clientId);
-  rc = suHandler.Instanciate(spPart, spTool);
+  CATOsmSUHandler suHandler(startupType, clientId, catalogName);
+  rc = suHandler.Instanciate(spTool, piPrtContainer);
+  piPrtContainer->Release();
+  piPrtContainer = NULL;
   if (FAILED(rc) || spTool == NULL_var)
   {
     return spTool;

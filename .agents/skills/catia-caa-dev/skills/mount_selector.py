@@ -45,6 +45,7 @@ def generate_custom_tool(
     parameters: Optional[List[Dict[str, Any]]] = None,
     boolean_type: str = "CATBoolUnion",
     dry_run: bool = False,
+    include_probe: bool = False,
 ) -> Dict[str, Any]:
     """Unified entry point for generating custom CATIA CAA tools.
 
@@ -88,6 +89,7 @@ def generate_custom_tool(
             parameters=parameters,
             boolean_type=boolean_type,
             dry_run=dry_run,
+            include_probe=include_probe,
         )
     elif mode_normalized == "part":
         return generate_tool_object(

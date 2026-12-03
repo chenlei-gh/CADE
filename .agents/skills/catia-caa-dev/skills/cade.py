@@ -720,16 +720,20 @@ def cmd_validate(args):
 
 def cmd_verify(args):
     """Verify code standards and UI failure patterns via Kernel.
-    Usage: cade verify [module_name] [--workspace path]
+    Usage: cade verify [module_name] [--form-feature] [--mode partbody|part|both] [--probe-file path] [--build-passed] [--workspace path]
     """
     ws = _parse_flag(args, "--workspace", "-w")
+    mode = _parse_flag(args, "--mode")
+    probe_file = _parse_flag(args, "--probe-file")
+    is_form_feature = "--form-feature" in args
+    build_passed = "--build-passed" in args
     non_flags = []
     skip_next = False
     for a in args:
         if skip_next:
             skip_next = False
             continue
-        if a in ("--workspace", "-w"):
+        if a in ("--workspace", "-w", "--mode", "--probe-file"):
             skip_next = True
             continue
         if a.startswith("-"):
@@ -744,7 +748,19 @@ def cmd_verify(args):
     if not ws:
         ws = _get_default_ws()
 
-    text = f"verify module {target}" if target else "verify workspace"
+    if is_form_feature:
+        parts = ["verify form feature"]
+        if target:
+            parts.append(f"module {target}")
+        if mode:
+            parts.append(f"mount_mode={mode}")
+        if probe_file:
+            parts.append(f"probe_file={probe_file}")
+        if build_passed:
+            parts.append("build_passed=true")
+        text = " ".join(parts)
+    else:
+        text = f"verify module {target}" if target else "verify workspace"
     result = _kernel("analyze", text, workspace=ws)
     _print_kernel(result)
 

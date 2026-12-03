@@ -6,6 +6,8 @@
 #include "CATINavigateObject.h"
 #include "CATIAlias.h"
 #include "CATIDescendants.h"
+#include "CATLISTV_CATISpecObject.h"
+#include "CATISpecObject.h"
 #include "CATUnicodeString.h"
 
 CATImplementClass({{TOOL_NAME}}Navigate,
@@ -50,8 +52,17 @@ CATListValCATBaseUnknown_var* {{TOOL_NAME}}Navigate::GetChildren()
   HRESULT rc = QueryInterface(IID_CATIDescendants, (void**)&pDescendants);
   if (SUCCEEDED(rc) && pDescendants)
   {
+    CATListValCATISpecObject_var specChildren;
     CATClassId classId = "CATISpecObject";
-    pDescendants->GetDirectChildren(classId, *pChildrenList);
+    pDescendants->GetDirectChildren(classId, specChildren);
+    for (int i = 1; i <= specChildren.Size(); ++i)
+    {
+      CATBaseUnknown_var spChild = specChildren[i];
+      if (spChild != NULL_var)
+      {
+        pChildrenList->Append(spChild);
+      }
+    }
     pDescendants->Release();
     pDescendants = NULL;
   }

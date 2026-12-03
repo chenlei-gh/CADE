@@ -5,10 +5,9 @@
 // ==============================================================================
 document `{{CATALOG_NAME}}.CATfct` {
   container `RootCont` #root {
-    feature `{{FEATURE_NAME}}`#65 #subsuOf(`MechanicalFormFeature`#65@`MechMod.feat`) #startup {
+    feature `{{FEATURE_NAME}}` MechanicalFormFeature#65@`MechMod.feat` #startup #backup_startup(`FeatureBackUpGeoElem3D`#110@`MechMod.feat`) {
       // ------------------------------------------------------------------------
       // Geometric / Functional Parameters (#in)
-      // Note: Must have newline between braces when adding attributes
       // ------------------------------------------------------------------------
 {{OSM_ATTRIBUTES}}
     }

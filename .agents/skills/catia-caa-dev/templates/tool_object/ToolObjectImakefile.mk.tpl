@@ -6,24 +6,20 @@
 BUILT_OBJECT_TYPE = SHARED LIBRARY
 
 # Core CAA Framework Libraries for Independent Part-Level Tool Object
-LINK_WITH = \
+LINK_WITH = $(WIZARD_LINK_MODULES) \
+    JS0GROUP \
+    JS0FM \
     CATObjectModelerBase \
     CATObjectSpecsModeler \
     ObjectSpecsModelerUUID \
     CATMecModInterfaces \
-    CATMecModExtendItf \
     CATObjectModelerNavigator \
-    CATGraphicProperties \
     CATMechanicalModeler \
     MechanicalModelerUUID \
     KnowledgeItf \
     CATVisualization \
     CATViz \
     CATMathematics \
-    JS0GROUP \
     CATApplicationFrame \
     DI0PANV2 \
     CATDialogEngine
-
-# Local includes
-INCLUDES = -I$(LocalInterfaces)

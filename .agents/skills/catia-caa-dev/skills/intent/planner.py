@@ -31,6 +31,7 @@ PRIORITY_MAP = {
     "create_changelog": 8, "create_docs_structure": 8, "create_examples_dir": 8,
     "create_identity_card": 8, "create_dictionary": 8, "create_nls_catalog": 8,
     "batch_create_commands": 4, "batch_register_catalog": 6,
+    "develop_form_feature": 3, "develop_tool_object": 3, "develop_custom_tool": 3,
 }
 
 
@@ -177,6 +178,14 @@ class Planner:
                     result[k] = intent.params.get("behavior_aspects", [])
                 elif key == "extension_point":
                     result[k] = intent.params.get("extension_point", "")
+                elif key == "boolean_type":
+                    result[k] = intent.params.get("boolean_type", "CATBoolUnion")
+                elif key == "tool_type":
+                    result[k] = intent.params.get("tool_type", "set")
+                elif key == "mount_mode":
+                    result[k] = intent.params.get("mount_mode", "")
+                elif key == "include_probe":
+                    result[k] = bool(intent.params.get("include_probe", False))
                 else:
                     result[k] = intent.params.get(key, v)
             else:

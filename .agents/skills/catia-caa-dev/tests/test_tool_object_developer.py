@@ -41,7 +41,7 @@ def test_dry_run_generation():
     )
     assert res["ok"] is True
     assert res["mount_mode"] == "part"
-    assert res["super_type"] == "MechanicalSet#129@MechMod.feat"
+    assert res["super_type"] == "MechanicalSet@MechMod.feat"
     assert res["files_count"] == 8
     assert any("CADETestConfigNavigate.cpp" in p for p in res["files_generated"])
     assert any("CADETestConfigCreateCmd.cpp" in p for p in res["files_generated"])
@@ -60,11 +60,11 @@ def test_real_file_generation_and_structure():
             catalog_name="CADEAssistantCat",
         )
         assert res["ok"] is True
-        fw_dir = Path(tmpdir) / "CADEAssistantFw"
+        fw_dir = Path(tmpdir) / "CADEAssistantFw.edu"
         assert (fw_dir / "IdentityCard" / "IdentityCard.xml").is_file()
         assert (fw_dir / "CADEAssistantMod.m" / "Imakefile.mk").is_file()
-        assert (fw_dir / "CNext" / "code" / "dictionary" / "CADEAssistantFw.dico").is_file()
-        assert (fw_dir / "CNext" / "resources" / "osm" / "CADEAssistantCat.osm").is_file()
+        assert (fw_dir / "CNext" / "code" / "dictionary" / "CADEAssistantFw.edu.dico").is_file()
+        assert (fw_dir / "CNext" / "resources" / "graphic" / "CADEAssistantCat.osm").is_file()
 
         local_dir = fw_dir / "CADEAssistantMod.m" / "LocalInterfaces"
         assert (local_dir / "CADEAssistantToolNavigate.h").is_file()
@@ -85,7 +85,7 @@ def test_negative_topological_assertions():
             workspace_dir=tmpdir,
             tool_name="CADENonTopoTool",
         )
-        fw_dir = Path(tmpdir) / "CADENonTopoToolFw"
+        fw_dir = Path(tmpdir) / "CADENonTopoToolFw.edu"
         imake_content = (fw_dir / "CADENonTopoToolMod.m" / "Imakefile.mk").read_text(encoding="utf-8")
 
         # Must NOT link topological operators or geometry creation
@@ -94,12 +94,12 @@ def test_negative_topological_assertions():
         assert "CATTopologicalObjects" not in imake_content
 
         # Dictionary must NOT register build interfaces
-        dico_content = (fw_dir / "CNext" / "code" / "dictionary" / "CADENonTopoToolFw.dico").read_text(encoding="utf-8")
+        dico_content = (fw_dir / "CNext" / "code" / "dictionary" / "CADENonTopoToolFw.edu.dico").read_text(encoding="utf-8")
         assert "CATIBuild" not in dico_content
         assert "CATIBuildShape" not in dico_content
         assert "CATIShapeFeatureProperties" not in dico_content
         assert "CATINavigateObject" in dico_content
-        assert "CATIParmPublisher" in dico_content
+        assert "CATIParmPublisher" not in dico_content
 
 
 def test_osm_inheritance_set_and_element():
@@ -110,9 +110,10 @@ def test_osm_inheritance_set_and_element():
             tool_name="CADESetTool",
             tool_type="set",
         )
-        osm_set = (Path(tmpdir) / "CADESetToolFw" / "CNext" / "resources" / "osm" / "CADESetToolCatalog.osm").read_text(encoding="utf-8")
-        assert "feature `CADESetTool`#129 #subsuOf(`MechanicalSet`#129@`MechMod.feat`)" in osm_set
-        assert "#backup_startup(`MechanicalSet`@`MechMod.feat`)" in osm_set
+        osm_set = (Path(tmpdir) / "CADESetToolFw.edu" / "CNext" / "resources" / "graphic" / "CADESetToolCatalog.osm").read_text(encoding="utf-8")
+        assert "feature `CADESetTool` MechanicalSet@`MechMod.feat` #startup" in osm_set
+        assert "int `ToolEnabled` #in" in osm_set
+        assert "string `ConfigVersion` #in" in osm_set
         assert "MechanicalFormFeature" not in osm_set
 
         # 2. MechanicalElement
@@ -121,9 +122,8 @@ def test_osm_inheritance_set_and_element():
             tool_name="CADEElementTool",
             tool_type="element",
         )
-        osm_elem = (Path(tmpdir) / "CADEElementToolFw" / "CNext" / "resources" / "osm" / "CADEElementToolCatalog.osm").read_text(encoding="utf-8")
-        assert "feature `CADEElementTool`#127 #subsuOf(`MechanicalElement`#127@`MechMod.feat`)" in osm_elem
-        assert "#backup_startup(`MechanicalElement`@`MechMod.feat`)" in osm_elem
+        osm_elem = (Path(tmpdir) / "CADEElementToolFw.edu" / "CNext" / "resources" / "graphic" / "CADEElementToolCatalog.osm").read_text(encoding="utf-8")
+        assert "feature `CADEElementTool` MechanicalElement@`MechMod.feat` #startup" in osm_elem
         assert "MechanicalFormFeature" not in osm_elem
 
 
@@ -133,7 +133,7 @@ def test_cpp_source_part_root_mount_and_rollback():
             workspace_dir=tmpdir,
             tool_name="CADEMountTool",
         )
-        src_dir = Path(tmpdir) / "CADEMountToolFw" / "CADEMountToolMod.m" / "src"
+        src_dir = Path(tmpdir) / "CADEMountToolFw.edu" / "CADEMountToolMod.m" / "src"
 
         # Navigate.cpp: SpecTree expansion
         nav_cpp = (src_dir / "CADEMountToolNavigate.cpp").read_text(encoding="utf-8")

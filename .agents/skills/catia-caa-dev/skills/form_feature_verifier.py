@@ -260,6 +260,7 @@ def evaluate_coexistence(data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not data or "coexistence" not in data:
         return {
             "overall_status": "NOT_EVALUATED",
+            "max_evidence_level": "NONE",
             "items": results,
             "violations": ["Coexistence evidence not present in probe payload."],
         }
@@ -279,8 +280,10 @@ def evaluate_coexistence(data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             violations.append(f"COEXISTENCE_FAILURE: {k} did not pass ({item.get('details', '')})")
 
     overall_status = "PASS" if not violations else "FAIL"
+    max_ev = EvidenceLevel.E5_WORKFLOW if overall_status == "PASS" else EvidenceLevel.E4_RUNTIME
     return {
         "overall_status": overall_status,
+        "max_evidence_level": max_ev,
         "items": results,
         "violations": violations,
     }
@@ -316,8 +319,9 @@ def render_markdown_matrix(
 
     if coex_report:
         st_c = coex_report.get("overall_status", "NOT_EVALUATED")
+        ev_c = coex_report.get("max_evidence_level", "NONE")
         v_c = len(coex_report.get("violations", []))
-        lines.append(f"| **Mode C: 双模式共存** | `同一 CATPart` | `{st_c}` | `E5` | {v_c} |")
+        lines.append(f"| **Mode C: 双模式共存** | `同一 CATPart` | `{st_c}` | `{ev_c}` | {v_c} |")
 
     lines.extend([
         "",

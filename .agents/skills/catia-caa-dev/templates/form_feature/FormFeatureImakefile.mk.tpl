@@ -5,20 +5,26 @@
 BUILT_OBJECT_TYPE = SHARED LIBRARY
 
 # Core CAA Framework Libraries
-LINK_WITH = \
-    CATObjectSpecsModeler \
-    ObjectModelerBase \
-    MecModInterfaces \
-    GMOperatorsInterfaces \
-    GeometricObjects \
-    TopologicalOperators \
-    MechanicalModeler \
-    SpecTopologyInterfaces \
-    CATMathematics \
+LINK_WITH = $(WIZARD_LINK_MODULES) \
     JS0GROUP \
+    JS0FM \
+    CATMathematics \
+    CATMathStream \
+    CATGeometricObjects \
+    CATTopologicalOperators \
+    CATTopologicalObjects \
+    CATGMModelInterfaces \
+    CATGMOperatorsInterfaces \
+    CATObjectModelerBase \
+    CATObjectSpecsModeler \
+    ObjectSpecsModelerUUID \
+    CATMecModInterfaces \
+    CATMechanicalModeler \
+    MechanicalModelerUUID \
+    CATPartInterfaces \
+    KnowledgeItf \
+    CATVisualization \
+    CATViz \
     CATApplicationFrame \
     DI0PANV2 \
     CATDialogEngine
-
-# Local includes
-INCLUDES = -I$(LocalInterfaces)

@@ -1,8 +1,8 @@
 # Test Index
 
-套件数以 `test_master.py` 的 `SUITES` 为准（当前 **75** 个注册套件；`--quick` 跳过 `SKIP_SLOW = {Int-1 Build & Run}`，执行 74 套）。
+套件数以 `test_master.py` 的 `SUITES` 为准（当前 **76** 个注册套件；`--quick` 跳过 `SKIP_SLOW = {Int-1 Build & Run}`，执行 75 套）。
 
-磁盘上另有 `test_*.py` 文件（当前 77 个，含本 runner）。**不要用文件个数覆盖套件数。** 未注册进 `SUITES` 的文件不算 master 套件。
+磁盘上另有 `test_*.py` 文件（当前 78 个，含本 runner）。**不要用文件个数覆盖套件数。** 未注册进 `SUITES` 的文件不算 master 套件。
 
 知识资产计数会漂移；以知识目录与 Catalog 为准，不要用本节数字结案。
 
@@ -33,6 +33,11 @@
 | `test_feature_catalog_sync.py` | L1-3 Feature Catalog Sync |
 | `test_token_audit.py` | L1-4 Token Audit |
 | `test_osm_catalog_compile.py` | L1-5 OSM Catalog Compile |
+| `test_form_feature_developer.py` | L1-6 Form Feature Developer (Mode A) |
+| `test_tool_object_developer.py` | L1-7 Tool Object Developer (Mode B) |
+| `test_mount_selector.py` | L1-8 Mount Selector Facade |
+| `test_form_feature_verifier.py` | L1-9 Form Feature Verifier |
+| `test_mff_kernel_routing.py` | L1-10 MFF Kernel Routing |
 | `test_decomposer.py` | L1-2 Decomposer |
 
 ### L2 — 功能模块集成

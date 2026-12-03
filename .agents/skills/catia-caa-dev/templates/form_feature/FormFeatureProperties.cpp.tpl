@@ -1,6 +1,6 @@
 // ==============================================================================
 // {{FEATURE_NAME}}Properties.cpp — CATIShapeFeatureProperties Implementation
-// Target: CATIA V5 R28 (MechanicalModeler / CAAPriShapeFeatureProperties pattern)
+// Target: CATIA V5 R28 (MechanicalModeler / CAAPriECCPProp BOA pattern)
 // ==============================================================================
 #include "{{FEATURE_NAME}}Properties.h"
 #include "CATIShapeFeatureProperties.h"
@@ -8,13 +8,13 @@
 
 CATImplementClass({{FEATURE_NAME}}Properties,
                   DataExtension,
-                  CATBaseUnknown,
+                  CATIShapeFeatureProperties,
                   {{FEATURE_NAME}});
 
-#include "TIE_CATIShapeFeatureProperties.h"
-TIE_CATIShapeFeatureProperties({{FEATURE_NAME}}Properties);
+CATImplementBOA(CATIShapeFeatureProperties, {{FEATURE_NAME}}Properties);
 
 {{FEATURE_NAME}}Properties::{{FEATURE_NAME}}Properties()
+  : CATMmrShapeFeaturePropertiesAdapter()
 {
 }
 
@@ -22,17 +22,17 @@ TIE_CATIShapeFeatureProperties({{FEATURE_NAME}}Properties);
 {
 }
 
-int {{FEATURE_NAME}}Properties::GetCanonicShapeStatus() const
+CATUnicodeString {{FEATURE_NAME}}Properties::GetPolarity() const
 {
-  return 0; // 0 = non-canonic custom shape
+  return CATUnicodeString("{{POLARITY}}");
 }
 
-CATUnicodeString {{FEATURE_NAME}}Properties::GetShapeType() const
+int {{FEATURE_NAME}}Properties::IsAContextualFeature() const
 {
-  return CATUnicodeString("{{FEATURE_NAME}}");
+  return 0; // Form features are NOT contextual features
 }
 
-CATBoolean {{FEATURE_NAME}}Properties::IsAContextualFeature() const
+int {{FEATURE_NAME}}Properties::IsAFreeFormFeature() const
 {
-  return FALSE; // Form features are NOT contextual features
+  return 1; // Form feature has an independent footprint (Topo C)
 }

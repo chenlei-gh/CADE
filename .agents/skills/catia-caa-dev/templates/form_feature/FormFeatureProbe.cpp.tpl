@@ -27,6 +27,10 @@
 #include "CATFace.h"
 #include "CATEdge.h"
 #include "CATGeoFactory.h"
+#include "CATLISTV_CATISpecAttribute.h"
+#include "CATLISTV_CATISpecObject.h"
+#include "CATLISTV_CATBaseUnknown.h"
+#include "CATListOfCATCells.h"
 
 // Standard JSON escape helper
 static std::string EscapeJsonString(const std::string& input) {
@@ -183,11 +187,16 @@ void InspectModeAFormFeature(CATISpecObject* piFeature, CATISpecObject* piPartBo
     CATIShapeFeatureBody_var spShapeBody = piFeature;
     if (spShapeBody != NULL_var) {
         CATISpecObject_var spResultOUT = spShapeBody->GetResultOUT();
-        CATISpecObject_var spResultIN  = spShapeBody->GetResultIN();
-        CATISpecObject_var spBodyIN    = spShapeBody->GetBodyIN();
+        CATListValCATBaseUnknown_var* pListBodyIN = spShapeBody->GetBodyIN("CATBody");
+        CATListValCATISpecAttribute_var* pListBodyInAttrs = spShapeBody->GetBodyINAttributes();
+
+        bool hasBodyIn = (pListBodyIN != NULL && pListBodyIN->Size() > 0);
+        bool hasBodyInAttr = (pListBodyInAttrs != NULL && pListBodyInAttrs->Size() > 0);
+        if (pListBodyIN) { delete pListBodyIN; pListBodyIN = NULL; }
+        if (pListBodyInAttrs) { delete pListBodyInAttrs; pListBodyInAttrs = NULL; }
 
         evidence.t3_has_result_out = (spResultOUT != NULL_var);
-        evidence.t3_is_first_feature = (spResultIN == NULL_var && spBodyIN == NULL_var);
+        evidence.t3_is_first_feature = (!hasBodyIn && !hasBodyInAttr);
 
         if (evidence.t3_has_result_out) {
             evidence.t3_shape_body_valid = true;
@@ -205,9 +214,16 @@ void InspectModeAFormFeature(CATISpecObject* piFeature, CATISpecObject* piPartBo
     }
 
     // ── T4: Build Interfaces & UpToDate Status ──
-    CATIBuild_var spBuild = piFeature;
-    CATIBuildShape_var spBuildShape = piFeature;
-    if (spBuild != NULL_var && spBuildShape != NULL_var) {
+    CATIBuild* pBuild = NULL;
+    CATIBuildShape* pBuildShape = NULL;
+    HRESULT rcBuild = piFeature->QueryInterface(IID_CATIBuild, (void**)&pBuild);
+    HRESULT rcBuildShape = piFeature->QueryInterface(IID_CATIBuildShape, (void**)&pBuildShape);
+    bool hasBuild = (SUCCEEDED(rcBuild) && pBuild != NULL);
+    bool hasBuildShape = (SUCCEEDED(rcBuildShape) && pBuildShape != NULL);
+    if (pBuild) { pBuild->Release(); pBuild = NULL; }
+    if (pBuildShape) { pBuildShape->Release(); pBuildShape = NULL; }
+
+    if (hasBuild && hasBuildShape) {
         evidence.t4_build_interfaces_valid = true;
         // Verify update state
         int isUpToDate = piFeature->IsUpToDate();
@@ -223,21 +239,19 @@ void InspectModeAFormFeature(CATISpecObject* piFeature, CATISpecObject* piPartBo
 
     // ── T5: Real Topology Body Inspection (Zero-Substitute Rule: T1 cannot replace T5) ──
     CATIGeometricalElement_var spGeom = piFeature;
-    CATBody* pBody = NULL;
+    CATBody_var spBody;
     if (spGeom != NULL_var) {
-        pBody = spGeom->GetBodyResult();
+        spBody = spGeom->GetBodyResult();
     }
-    if (pBody != NULL) {
-        CATLISTP(CATDomain) domains;
-        pBody->GetDomains(domains);
-        evidence.t5_domain_count = domains.Size();
+    if (spBody != NULL_var) {
+        evidence.t5_domain_count = spBody->GetNbDomains();
 
         CATLISTP(CATCell) faces;
-        pBody->GetAllCells(faces, 2); // 2 = Face dimension in CGM
+        spBody->GetAllCells(faces, 2); // 2 = Face dimension in CGM
         evidence.t5_face_count = faces.Size();
 
         CATLISTP(CATCell) edges;
-        pBody->GetAllCells(edges, 1); // 1 = Edge dimension in CGM
+        spBody->GetAllCells(edges, 1); // 1 = Edge dimension in CGM
         evidence.t5_edge_count = edges.Size();
 
         if (evidence.t5_domain_count > 0 && evidence.t5_face_count > 0) {
@@ -256,10 +270,9 @@ void InspectModeAFormFeature(CATISpecObject* piFeature, CATISpecObject* piPartBo
     }
 
     // ── T6: History Chain Navigation ──
-    CATIShapeFeatureProperties_var spProps = piFeature;
-    if (spProps != NULL_var) {
-        CATISpecObject_var spPrev = spProps->GetPreviousShape();
-        CATISpecObject_var spNext = spProps->GetNextShape();
+    if (spShapeBody != NULL_var) {
+        CATIShapeFeatureBody_var spPrev = spShapeBody->GetPreviousShape();
+        CATIShapeFeatureBody_var spNext = spShapeBody->GetNextShape();
         evidence.t6_has_previous = (spPrev != NULL_var);
         evidence.t6_has_next = (spNext != NULL_var);
         evidence.t6_history_chain_valid = true;
@@ -269,7 +282,7 @@ void InspectModeAFormFeature(CATISpecObject* piFeature, CATISpecObject* piPartBo
         evidence.t6_details = ss.str();
     } else {
         evidence.t6_history_chain_valid = false;
-        evidence.t6_details = "Missing CATIShapeFeatureProperties interface";
+        evidence.t6_details = "Missing CATIShapeFeatureBody interface";
     }
 }
 
@@ -285,13 +298,15 @@ void InspectModeBToolObject(CATISpecObject* piToolObject, CATISpecObject* piPart
 
     // Rule 1: Must be aggregated under Part root via CATIDescendants
     CATIDescendants_var spDescendants = piPartRoot;
+    CATISpecObject_var spTargetTool = piToolObject;
+    CATISpecObject_var spTargetRoot = piPartRoot;
     bool foundInPartRoot = false;
     if (spDescendants != NULL_var) {
-        CATListValCATBaseUnknown_var children;
+        CATListValCATISpecObject_var children;
         spDescendants->GetDirectChildren("CATISpecObject", children);
         for (int i = 1; i <= children.Size(); ++i) {
             CATISpecObject_var spChild = children[i];
-            if (spChild == piToolObject) {
+            if (spChild == spTargetTool) {
                 foundInPartRoot = true;
                 break;
             }
@@ -302,12 +317,18 @@ void InspectModeBToolObject(CATISpecObject* piToolObject, CATISpecObject* piPart
 
     // Rule 2: Anti-fake check: GetFather() non-null is NOT sufficient proof of Part root mount
     CATISpecObject_var spFather = piToolObject->GetFather();
-    evidence.b1_isolated_from_partbody = (spFather == piPartRoot);
+    evidence.b1_isolated_from_partbody = (spFather == spTargetRoot);
 
     // Rule 3: STRICT PROHIBITION: B mode tool objects MUST NOT implement CATIBuild / CATIBuildShape
-    CATIBuild_var spBuild = piToolObject;
-    CATIBuildShape_var spBuildShape = piToolObject;
-    evidence.b1_no_build_interfaces = (spBuild == NULL_var && spBuildShape == NULL_var);
+    CATIBuild* pBuild = NULL;
+    CATIBuildShape* pBuildShape = NULL;
+    HRESULT rcBuild = piToolObject->QueryInterface(IID_CATIBuild, (void**)&pBuild);
+    HRESULT rcBuildShape = piToolObject->QueryInterface(IID_CATIBuildShape, (void**)&pBuildShape);
+    bool hasBuild = (SUCCEEDED(rcBuild) && pBuild != NULL);
+    bool hasBuildShape = (SUCCEEDED(rcBuildShape) && pBuildShape != NULL);
+    if (pBuild) { pBuild->Release(); pBuild = NULL; }
+    if (pBuildShape) { pBuildShape->Release(); pBuildShape = NULL; }
+    evidence.b1_no_build_interfaces = (!hasBuild && !hasBuildShape);
 
     std::ostringstream ss;
     ss << "Part root mounted=" << (foundInPartRoot ? "true" : "false")

@@ -91,7 +91,7 @@ int {{FEATURE_NAME}}BuildShape::BuildShape()
     if (FAILED(rc) || !pSpecObjectOnThis)
     {
       CATMfErrUpdate *pErr = new CATMfErrUpdate();
-      pErr->SetDiagnostic(1, CATUnicodeString("Failed to query CATISpecObject"));
+      pErr->SetDiagnostic(CATUnicodeString("Failed to query CATISpecObject"));
       CATThrow(pErr);
     }
 
@@ -101,7 +101,7 @@ int {{FEATURE_NAME}}BuildShape::BuildShape()
     if (FAILED(rc) || !piSpecAttrAccessOnThis)
     {
       CATMfErrUpdate *pErr = new CATMfErrUpdate();
-      pErr->SetDiagnostic(1, CATUnicodeString("Failed to query CATISpecAttrAccess"));
+      pErr->SetDiagnostic(CATUnicodeString("Failed to query CATISpecAttrAccess"));
       CATThrow(pErr);
     }
 
@@ -119,7 +119,7 @@ int {{FEATURE_NAME}}BuildShape::BuildShape()
     if (FAILED(rc) || !piProcReport)
     {
       CATMfErrUpdate *pErr = new CATMfErrUpdate();
-      pErr->SetDiagnostic(1, CATUnicodeString("Failed to query CATIMfProcReport"));
+      pErr->SetDiagnostic(CATUnicodeString("Failed to query CATIMfProcReport"));
       CATThrow(pErr);
     }
 
@@ -156,7 +156,7 @@ int {{FEATURE_NAME}}BuildShape::BuildShape()
     if (!piGeomFactory)
     {
       CATMfErrUpdate *pErr = new CATMfErrUpdate();
-      pErr->SetDiagnostic(1, CATUnicodeString("Failed to obtain CATGeoFactory"));
+      pErr->SetDiagnostic(CATUnicodeString("Failed to obtain CATGeoFactory"));
       CATThrow(pErr);
     }
 
@@ -182,7 +182,7 @@ int {{FEATURE_NAME}}BuildShape::BuildShape()
     else
     {
       CATMfErrUpdate *pErr = new CATMfErrUpdate();
-      pErr->SetDiagnostic(1, CATUnicodeString("BuildShape algorithm produced null body"));
+      pErr->SetDiagnostic(CATUnicodeString("BuildShape algorithm produced null body"));
       CATThrow(pErr);
     }
   }

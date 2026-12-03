@@ -6,7 +6,7 @@
 #define {{TOOL_NAME}}Navigate_H
 
 #include "CATBaseUnknown.h"
-#include "CATListValCATBaseUnknown.h"
+#include "CATLISTV_CATBaseUnknown.h"
 #include "CATListOfCATUnicodeString.h"
 
 class {{TOOL_NAME}}Navigate : public CATBaseUnknown

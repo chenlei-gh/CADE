@@ -25,6 +25,10 @@ class IntentType(Enum):
     CREATE_DIALOG = "CreateDialog"
     CREATE_MODULE = "CreateModule"
     CREATE_FRAMEWORK = "CreateFramework"
+    # Mechanical Form Feature & Dual-Mode Tool Mounting (MFF Phase 3)
+    DEVELOP_FORM_FEATURE = "DevelopFormFeature"
+    DEVELOP_TOOL_OBJECT = "DevelopToolObject"
+    DEVELOP_CUSTOM_TOOL = "DevelopCustomTool"
     # Modify (existing)
     MODIFY_INTERFACE = "ModifyInterface"
     RENAME_COMMAND = "RenameCommand"

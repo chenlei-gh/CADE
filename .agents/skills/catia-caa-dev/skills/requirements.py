@@ -257,6 +257,32 @@ class RequirementsClarifier:
         # CATImplementClass need a component that really exists.
         self._resolve_late_type(typed_req, request)
 
+        # Dual-mode custom tool requires explicit mount_mode ('partbody' or 'part').
+        # Never silently guess mount_mode (Roadmap 7.6).
+        explicit_mount_mode = self._extract_mount_mode(request_lower)
+        if typed_req.recommended_intent_type == "DevelopCustomTool":
+            if explicit_mount_mode:
+                resolved["mount_mode"] = explicit_mount_mode
+            else:
+                unresolved.append(Decision(
+                    id="mount_mode",
+                    question=(
+                        "自定义工具必须显式指定模型树挂载模式（禁止静默猜测）："
+                        "请选择 'partbody'（Mode A：PartBody 内部实体特征）或 "
+                        "'part'（Mode B：Part 根节点独立工具对象）。"
+                    ),
+                    options=["partbody", "part"],
+                    default="",
+                ))
+                return ClarificationResult(
+                    status="needs_clarification",
+                    domain=domain,
+                    goal=goal,
+                    resolved=resolved,
+                    unresolved=unresolved[:self.MAX_QUESTIONS],
+                    typed_requirement=typed_req,
+                )
+
         # If the request is already clear enough with clear construct mapping
         if self._is_clear_command(request_lower) and typed_req.ambiguity_state == "CLEAR":
             return ClarificationResult(
@@ -458,6 +484,9 @@ class RequirementsClarifier:
         )) or (domain in ("visualization", "notification") and not any(k in req_lower for k in ("创建特征", "新建特征", "create feature", "make feature")))
 
         explicit_mapping = [
+            (("mechanical form feature", "form feature", "原生实体特征", "实体特征", "partbody特征", "partbody挂载"), "DevelopFormFeature"),
+            (("tool object", "mechanical set", "mechanical element", "工具对象", "独立工具", "part根节点挂载", "part根挂载"), "DevelopToolObject"),
+            (("custom tool", "双模式挂载", "模型树挂载", "自定义工具"), "DevelopCustomTool"),
             (("开始菜单应用", "开始菜单", "workshop", "start menu"), "CreateWorkshop"),
             (("对话框", "dialog"), "CreateDialog"),
             (("命令", "command"), "CreateCommand"),
@@ -745,14 +774,29 @@ class RequirementsClarifier:
 
     # ─── Helpers ───────────────────────────────────────────────
 
+    def _extract_mount_mode(self, req_lower: str) -> Optional[str]:
+        """Extract explicit mount_mode ('partbody' or 'part') from lowered request text."""
+        import re
+        if any(k in req_lower for k in ("partbody", "part body", "mode a", "模式a", "模式 a", "mount_mode=partbody", "mount_mode: partbody")):
+            return "partbody"
+        if any(k in req_lower for k in (
+            "mount_mode=part", "mount_mode: part", "mode b", "模式b", "模式 b",
+            "part root", "part_root", "part根", "part 根", "挂在part下", "挂在 part 下",
+        )):
+            return "part"
+        if re.search(r'\bmount_mode\s*[:=]\s*part\b', req_lower):
+            return "part"
+        return None
+
     def _is_clear_command(self, request: str) -> bool:
         """Check if the request is already a clear command specification"""
         import re
-        # Pattern: "create command <Name> in <Module>"
-        if re.search(r'create\s+(?:a\s+)?(?:command|dialog|feature|workbench|interface)\s+\w+', request):
-            return True
-        # Pattern: "<verb> command <Name> <Module>"
-        if re.search(r'(?:add|make|generate)\s+(?:a\s+)?(?:command|dialog|feature|workbench|interface|module|framework|extension|component)\s+\w+', request):
+        constructs = (
+            r'(?:mechanical\s+form\s+feature|form\s+feature|tool\s+object|custom\s+tool|'
+            r'command|dialog|feature|workbench|interface|module|framework|extension|component)'
+        )
+        # Pattern: "create/develop/add/make/generate <construct> <Name>"
+        if re.search(rf'(?:create|develop|add|make|generate)\s+(?:a\s+)?{constructs}\s+\w+', request):
             return True
         return False
 
@@ -824,12 +868,14 @@ class UIGeneratorClarifier:
 
     # Construct-level requests. "create extension X on Type" contains no
     # editable field, so an edit/commit axis would be a false positive.
-    CONSTRUCT_ONLY_VERBS = ["create", "make", "generate", "build", "add",
-                            "创建", "新建", "生成", "添加", "增加", "建立",
+    CONSTRUCT_ONLY_VERBS = ["create", "develop", "make", "generate", "build", "add",
+                            "创建", "开发", "新建", "生成", "添加", "增加", "建立",
                             "实现", "implement"]
-    CONSTRUCT_NOUNS = ["extension", "component", "interface", "command",
+    CONSTRUCT_NOUNS = ["mechanical form feature", "form feature", "tool object", "custom tool",
+                       "extension", "component", "interface", "command",
                        "dialog", "workbench", "workshop", "feature", "addin", "module",
-                       "framework", "扩展", "组件", "接口", "命令", "对话框",
+                       "framework", "原生实体特征", "实体特征", "工具对象", "独立工具", "自定义工具",
+                       "扩展", "组件", "接口", "命令", "对话框",
                        "工作台", "开始菜单", "开始菜单应用", "特征", "模块", "框架"]
 
     # ── Public API ──────────────────────────────────────────

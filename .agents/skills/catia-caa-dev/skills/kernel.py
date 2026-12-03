@@ -620,6 +620,61 @@ class Kernel:
                 except ImportError:
                     pass
 
+        # ── Path 0.3: Form Feature / Tool Object Runtime Verification (MFF Phase 4) ──
+        verify_mff_kws = (
+            "verify form feature", "form feature verify", "runtime form verify",
+            "verify tool object", "verify custom tool", "verify_form_feature",
+            "实体特征验证", "工具对象验证",
+            "t1-t9", "t1~t9", "b1-b2", "b1~b2", "c1-c3", "c1~c3",
+        )
+        if any(kw in request_lower for kw in verify_mff_kws):
+            import re
+            try:
+                from form_feature_verifier import verify_form_feature
+
+                mm_match = re.search(r'\bmount_mode\s*[:=]\s*(partbody|part|both)\b', request_lower)
+                if mm_match:
+                    mount_mode = mm_match.group(1)
+                elif any(k in request_lower for k in ("both", "c1-c3", "c1~c3", "共存")):
+                    mount_mode = "both"
+                elif any(k in request_lower for k in ("partbody", "mode a", "模式a", "模式 a", "t1-t9", "t1~t9")):
+                    mount_mode = "partbody"
+                elif any(k in request_lower for k in ("verify tool object", "工具对象验证", "mode b", "模式b", "模式 b", "b1-b2", "b1~b2")):
+                    mount_mode = "part"
+                else:
+                    mount_mode = "both"
+
+                mod_name = None
+                mod_match = re.search(r'\b([A-Za-z][A-Za-z0-9_]*\.m)\b', request)
+                if mod_match:
+                    mod_name = mod_match.group(1)
+                else:
+                    mod_kw = re.search(r'(?:module|in)\s+([A-Za-z][A-Za-z0-9_]*)', request, re.IGNORECASE)
+                    if mod_kw and mod_kw.group(1).lower() not in ("partbody", "part", "both", "mode"):
+                        mod_name = mod_kw.group(1)
+
+                pf_match = re.search(r'probe_file\s*[:=]\s*"?([^"\s]+)"?', request)
+                probe_file = pf_match.group(1) if pf_match else None
+                build_passed = bool(re.search(r'build_passed\s*[:=]\s*(?:true|1|yes)', request_lower))
+
+                verdict = verify_form_feature(
+                    workspace_path=str(self.workspace_root),
+                    module_name=mod_name,
+                    probe_file=probe_file,
+                    build_passed=build_passed,
+                    mount_mode=mount_mode,
+                )
+                self._state = KernelState.COMPLETED
+                return KernelResult(
+                    status="ok",
+                    mode="analyze",
+                    state=self._state.value,
+                    message=f"Form feature verification complete (mount_mode={mount_mode}, ok={verdict.get('ok')}).",
+                    data=verdict,
+                ).to_dict()
+            except ImportError:
+                pass
+
         # ── Path 0.5: Module-scoped Deep Analysis (Brownfield Targeted View) ──
         try:
             ctx = self.action_context
@@ -976,6 +1031,12 @@ class Kernel:
                 name = "MyWorkbench"
             elif intent_type == "CreateWorkshop":
                 name = "MyWorkshop"
+            elif intent_type == "DevelopFormFeature":
+                name = "MyFormFeature"
+            elif intent_type == "DevelopToolObject":
+                name = "MyToolObject"
+            elif intent_type == "DevelopCustomTool":
+                name = "MyCustomTool"
             else:
                 return None
 
@@ -1020,6 +1081,42 @@ class Kernel:
                 "candidate_interfaces": getattr(typed_req, "candidate_interfaces", []),
                 "matched_domains": getattr(typed_req, "matched_domains", []),
                 "is_multi_domain": getattr(typed_req, "is_multi_domain", False),
+            })
+
+        if intent_type in ("DevelopFormFeature", "DevelopToolObject", "DevelopCustomTool"):
+            if any(k in request_lower for k in ("catboolremoval", "removal", "cut", "pocket", "布尔减", "减料")):
+                boolean_type = "CATBoolRemoval"
+            elif any(k in request_lower for k in ("catboolintersection", "intersection", "intersect", "布尔交", "交集")):
+                boolean_type = "CATBoolIntersection"
+            else:
+                boolean_type = "CATBoolUnion"
+
+            if any(k in request_lower for k in ("mechanicalelement", "mechanical element", "tool_type=element", "tool_type: element")):
+                tool_type = "element"
+            else:
+                tool_type = "set"
+
+            if intent_type == "DevelopFormFeature":
+                mount_mode = "partbody"
+            elif intent_type == "DevelopToolObject":
+                mount_mode = "part"
+            else:
+                mount_mode = ""
+                if clarification and isinstance(getattr(clarification, "resolved", None), dict):
+                    mount_mode = clarification.resolved.get("mount_mode", "") or ""
+                if not mount_mode:
+                    try:
+                        from requirements import RequirementsClarifier
+                        mount_mode = RequirementsClarifier()._extract_mount_mode(request_lower) or ""
+                    except Exception:
+                        mount_mode = ""
+
+            include_probe = any(k in request_lower for k in ("include_probe=true", "include_probe: true", "include_probe", "with probe", "探针"))
+            intent_params.update({
+                "boolean_type": boolean_type,
+                "tool_type": tool_type,
+                "mount_mode": mount_mode,
+                "include_probe": include_probe,
             })
 
         intent = Intent(
@@ -2616,6 +2713,86 @@ class Kernel:
                     ctx, name=name, module=module, framework=framework,
                     with_dialog="Dialog" in intent_type,
                 )
+            elif intent_type in ("DevelopFormFeature", "DevelopToolObject", "DevelopCustomTool"):
+                import tempfile
+                from changeset import ChangeSet
+                from actions import finalize_authorization_object
+
+                step_params = {}
+                steps = plan.get("plan", {}).get("steps", [])
+                if steps and isinstance(steps[0], dict):
+                    step_params = steps[0].get("params", {}) or {}
+                intent_params = intent_data.get("params", {}) or {}
+
+                boolean_type = step_params.get("boolean_type") or intent_params.get("boolean_type") or "CATBoolUnion"
+                tool_type = step_params.get("tool_type") or intent_params.get("tool_type") or "set"
+                mount_mode = step_params.get("mount_mode") or intent_params.get("mount_mode") or ""
+                include_probe = bool(step_params.get("include_probe", intent_params.get("include_probe", False)))
+
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    tmp_root = Path(tmpdir)
+                    if intent_type == "DevelopFormFeature":
+                        from form_feature_developer import generate_form_feature
+                        gen_res = generate_form_feature(
+                            workspace_dir=tmp_root,
+                            feature_name=name,
+                            framework_name=framework,
+                            module_name=module,
+                            boolean_type=boolean_type,
+                            dry_run=False,
+                            include_probe=include_probe,
+                        )
+                    elif intent_type == "DevelopToolObject":
+                        from tool_object_developer import generate_tool_object
+                        gen_res = generate_tool_object(
+                            workspace_dir=tmp_root,
+                            tool_name=name,
+                            framework_name=framework,
+                            module_name=module,
+                            tool_type=tool_type,
+                            dry_run=False,
+                        )
+                    else:
+                        from mount_selector import generate_custom_tool
+                        try:
+                            gen_res = generate_custom_tool(
+                                workspace_dir=tmp_root,
+                                name=name,
+                                mount_mode=mount_mode,
+                                framework_name=framework,
+                                module_name=module,
+                                tool_type=tool_type,
+                                boolean_type=boolean_type,
+                                dry_run=False,
+                                include_probe=include_probe,
+                            )
+                        except ValueError as ve:
+                            return {"status": "error", "message": str(ve)}
+
+                    cs = ChangeSet(
+                        action=intent_type,
+                        description=f"{intent_type}: {name} ({gen_res.get('mount_mode', '')})",
+                    )
+                    for abs_str in gen_res.get("files_generated", []):
+                        abs_p = Path(abs_str)
+                        rel_p = abs_p.relative_to(tmp_root)
+                        target_path = self.workspace_root / rel_p
+                        content = abs_p.read_text(encoding="utf-8")
+                        if target_path.exists():
+                            cs.add_modify(target_path, content)
+                        else:
+                            cs.add_create(target_path, content)
+
+                result = finalize_authorization_object(cs, self.workspace_root)
+                if result.get("status") == "error":
+                    return result
+                result["mount_mode"] = gen_res.get("mount_mode")
+                result["super_type"] = gen_res.get("super_type")
+                result["interfaces"] = gen_res.get("interfaces", [])
+                result["files_count"] = gen_res.get("files_count", len(gen_res.get("files_generated", [])))
+                result["framework_name"] = gen_res.get("framework_name")
+                result["module_name"] = gen_res.get("module_name")
+                result["catalog_name"] = gen_res.get("catalog_name")
             elif "Feature" in intent_type:
                 result = create_feature(ctx, name=name, module=module, framework=framework)
             elif "Extension" in intent_type:
@@ -2654,7 +2831,13 @@ class Kernel:
                 return {"status": "ok", "message": str(result)}
 
             # P3a: Enrich ChangeSet with cross-domain extras (pure in-memory, before apply/preview)
-            if result.get("status") == "pending" and result.get("changeset") and extras and any(extras.values()):
+            if (
+                intent_type not in ("DevelopFormFeature", "DevelopToolObject", "DevelopCustomTool")
+                and result.get("status") == "pending"
+                and result.get("changeset")
+                and extras
+                and any(extras.values())
+            ):
                 from changeset import ChangeSet
                 from actions import finalize_authorization_object
                 cs = ChangeSet.from_dict(result["changeset"])
@@ -3162,34 +3345,64 @@ class Kernel:
                 intent_part = request[:m.start()]
 
         # ── Name patterns (scoped to intent_part) ──
-        CN_TYPES = r'(?:开始菜单应用|开始菜单|Workshop|workshop|命令|对话框|特征|工作台|模块|框架)'
-        # EN: "create command <Name>" / "make a <Name>"
-        m = re.search(r'(?:create|make|generate)\s+(?:a\s+)?' + ID + r'\s+(' + ID + ')', intent_part)
-        if m:
+        _STOP_WORDS = {
+            "with", "for", "and", "or", "the", "a", "an", "from", "to", "using",
+            "in", "into", "on", "of", "mount_mode", "boolean_type", "tool_type",
+            "include_probe", "parameters",
+        }
+        EN_CONSTRUCTS = (
+            r'(?:mechanical\s+form\s+feature|form\s+feature|tool\s+object|custom\s+tool|'
+            r'mechanical\s+set|mechanical\s+element)'
+        )
+        CN_TYPES = (
+            r'(?:原生实体特征|实体特征|工具对象|独立工具|自定义工具|'
+            r'开始菜单应用|开始菜单|Workshop|workshop|命令|对话框|特征|工作台|模块|框架)'
+        )
+        # EN multi-word constructs first (e.g. "create form feature CAATestPad")
+        m = re.search(
+            r'(?:create|make|generate|develop|add)\s+(?:a\s+|an\s+)?' + EN_CONSTRUCTS + r'\s+(' + ID + ')',
+            intent_part,
+            re.IGNORECASE,
+        )
+        if m and m.group(1).lower() not in _STOP_WORDS:
             name = m.group(1)
+        # EN: "create command <Name>" / "make a <Name>" / "develop dialog <Name>"
+        if not name:
+            m = re.search(
+                r'(?:create|make|generate|develop)\s+(?:a\s+|an\s+)?' + ID + r'\s+(' + ID + ')',
+                intent_part,
+                re.IGNORECASE,
+            )
+            if m and m.group(1).lower() not in _STOP_WORDS:
+                name = m.group(1)
         # CN: "<CamelCase>命令" / "叫<CamelCase>的命令"
         if not name:
             m = re.search(r'(?:叫|名为)?\s*(' + ID + r')\s*(?:的)?\s*' + CN_TYPES, intent_part)
             if m:
                 # Exclude names that look like module specs
-                if not m.group(1).lower().endswith('module'):
+                if not m.group(1).lower().endswith('module') and m.group(1).lower() not in _STOP_WORDS:
                     name = m.group(1)
         # CN: "命令<CamelCase>" (type before name)
         if not name:
             m = re.search(CN_TYPES + r'\s*(' + ID + ')', intent_part)
-            if m:
+            if m and m.group(1).lower() not in _STOP_WORDS:
                 name = m.group(1)
         # CN: "创建<Name>命令" (verb + name + optional type)
         if not name:
-            m = re.search(r'(?:创建|新建|生成|添加|增加)\s*(?:一个|新的)?\s*' + CN_TYPES + r'?\s*(' + ID + ')', intent_part)
-            if m:
+            m = re.search(r'(?:创建|开发|新建|生成|添加|增加)\s*(?:一个|新的)?\s*' + CN_TYPES + r'?\s*(' + ID + ')', intent_part)
+            if m and m.group(1).lower() not in _STOP_WORDS:
                 name = m.group(1)
 
         # ── Module patterns ──
         # EN: "in <Module>" / "module <Module>"
-        m = re.search(r'(?:in|into|module)\s+(' + QID + ')', request, re.IGNORECASE)
-        if m:
-            module = m.group(1)
+        for m in re.finditer(r'(?:in|into|module)\s+(' + QID + ')', request, re.IGNORECASE):
+            cand = m.group(1)
+            if cand.lower() in ("partbody", "part_root"):
+                continue
+            if cand.lower() == "part" and not m.group(0).lower().startswith("module "):
+                continue
+            module = cand
+            break
         # CN: "在<Module>模块" / "<Module>模块中" / "放在<Module>模块"
         if not module:
             m = re.search(r'(?:在|放到|放在|到)\s*(' + QID + r')\s*模块', request)
@@ -3866,7 +4079,19 @@ class Kernel:
                 return KernelResult(status=r.get("status", "ok"), mode="develop", state=self._state.value,
                     message="Workspace prerequisites configured.", data=r if isinstance(r, dict) else {}).to_dict()
 
-            if any(kw in request_lower for kw in ("build", "compile", "mkmk")):
+            _is_develop_construct_req = any(
+                t in request_lower
+                for t in (
+                    "form feature", "tool object", "custom tool",
+                    "实体特征", "工具对象", "自定义工具",
+                    "create ", "generate ", "develop ",
+                    "创建", "生成", "开发",
+                )
+            )
+            if (
+                not _is_develop_construct_req
+                and (re.search(r'\bbuild\b', request_lower) or any(kw in request_lower for kw in ("compile", "mkmk")))
+            ):
                 n = int(re.search(r'(\d+)\s*thread', request).group(1)) if re.search(r'(\d+)\s*thread', request) else 8
                 options = "-a -g" if "debug" in request else ("-a" if "full" in request else ("-a -u" if "clean" in request else "-u -a"))
                 if preview:

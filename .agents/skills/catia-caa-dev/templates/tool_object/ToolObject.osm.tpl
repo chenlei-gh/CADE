@@ -5,11 +5,9 @@
 // ==============================================================================
 document `{{CATALOG_NAME}}.CATfct` {
   container `RootCont` #root {
-    feature `{{TOOL_NAME}}`#{{STARTUP_INDEX}} {{BASE_STARTUP_REF}} #startup
-            #backup_startup({{BACKUP_STARTUP_REF}}) {
+    feature `{{TOOL_NAME}}` {{BASE_STARTUP_REF}} #startup {
       // ------------------------------------------------------------------------
       // Configuration & Tool Parameters (#in)
-      // Note: Must have newline between braces when adding attributes
       // ------------------------------------------------------------------------
 {{OSM_ATTRIBUTES}}
     }

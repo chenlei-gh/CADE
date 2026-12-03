@@ -430,7 +430,7 @@ capabilities:
     description: CATIA CAA 原生实体特征与双模式工具深度运行时验证器（T1~T9 / B1~B2 / C1~C3 与 E1~E5 证据闭环）
     triggers:
       - 实体特征验证
-      - 运行实验证
+      - 运行时验证
       - T1-T9
       - form feature verify
       - runtime form verify

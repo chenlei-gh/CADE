@@ -108,5 +108,57 @@
       {"action": "batch_register_catalog", "params": {"framework": "$framework"}},
       {"action": "update_imakefile", "params": {"module": "$module"}}
     ]
+  },
+
+  "DevelopFormFeature": {
+    "description": "Generate a CATIA CAA Mechanical Form Feature (Mode A: PartBody solid historical chain)",
+    "risk": "medium",
+    "steps": [
+      {
+        "action": "develop_form_feature",
+        "params": {
+          "name": "$name",
+          "module": "$module",
+          "framework": "$framework",
+          "boolean_type": "$boolean_type",
+          "include_probe": "$include_probe"
+        }
+      }
+    ]
+  },
+
+  "DevelopToolObject": {
+    "description": "Generate a CATIA CAA Independent Tool Object (Mode B: Part root node)",
+    "risk": "medium",
+    "steps": [
+      {
+        "action": "develop_tool_object",
+        "params": {
+          "name": "$name",
+          "module": "$module",
+          "framework": "$framework",
+          "tool_type": "$tool_type"
+        }
+      }
+    ]
+  },
+
+  "DevelopCustomTool": {
+    "description": "Generate a CATIA CAA Custom Tool via explicit dual-mode mount selector",
+    "risk": "medium",
+    "steps": [
+      {
+        "action": "develop_custom_tool",
+        "params": {
+          "name": "$name",
+          "module": "$module",
+          "framework": "$framework",
+          "mount_mode": "$mount_mode",
+          "boolean_type": "$boolean_type",
+          "tool_type": "$tool_type",
+          "include_probe": "$include_probe"
+        }
+      }
+    ]
   }
 }

@@ -1,6 +1,6 @@
 // ==============================================================================
 // {{FEATURE_NAME}}Properties.h — CATIShapeFeatureProperties Implementation
-// Derived from CATMmrShapeFeaturePropertiesAdapter
+// Derived from CATMmrShapeFeaturePropertiesAdapter (B28 E1 verified)
 // ==============================================================================
 #ifndef {{FEATURE_NAME}}Properties_H
 #define {{FEATURE_NAME}}Properties_H
@@ -16,9 +16,9 @@ public:
   virtual ~{{FEATURE_NAME}}Properties();
 
   // CATIShapeFeatureProperties
-  virtual int GetCanonicShapeStatus() const;
-  virtual CATUnicodeString GetShapeType() const;
-  virtual CATBoolean IsAContextualFeature() const;
+  virtual CATUnicodeString GetPolarity() const;
+  virtual int IsAContextualFeature() const;
+  virtual int IsAFreeFormFeature() const;
 
 private:
   {{FEATURE_NAME}}Properties(const {{FEATURE_NAME}}Properties&);

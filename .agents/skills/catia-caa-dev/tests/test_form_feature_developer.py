@@ -58,11 +58,11 @@ def test_real_file_generation_and_structure():
             catalog_name="CAAPlateCat",
         )
         assert res["ok"] is True
-        fw_dir = Path(tmpdir) / "CAAPlateFw"
+        fw_dir = Path(tmpdir) / "CAAPlateFw.edu"
         assert (fw_dir / "IdentityCard" / "IdentityCard.xml").is_file()
         assert (fw_dir / "CAAPlateMod.m" / "Imakefile.mk").is_file()
-        assert (fw_dir / "CNext" / "code" / "dictionary" / "CAAPlateFw.dico").is_file()
-        assert (fw_dir / "CNext" / "resources" / "osm" / "CAAPlateCat.osm").is_file()
+        assert (fw_dir / "CNext" / "code" / "dictionary" / "CAAPlateFw.edu.dico").is_file()
+        assert (fw_dir / "CNext" / "resources" / "graphic" / "CAAPlateCat.osm").is_file()
 
         # Check LocalInterfaces
         local_dir = fw_dir / "CAAPlateMod.m" / "LocalInterfaces"
@@ -87,9 +87,9 @@ def test_osm_inheritance_and_no_catalog_manager():
             workspace_dir=tmpdir,
             feature_name="CAAStudSolid",
         )
-        osm_path = Path(tmpdir) / "CAAStudSolidFw" / "CNext" / "resources" / "osm" / "CAAStudSolidCatalog.osm"
+        osm_path = Path(tmpdir) / "CAAStudSolidFw.edu" / "CNext" / "resources" / "graphic" / "CAAStudSolidCatalog.osm"
         content = osm_path.read_text(encoding="utf-8")
-        assert "feature `CAAStudSolid`#65 #subsuOf(`MechanicalFormFeature`#65@`MechMod.feat`)" in content
+        assert "feature `CAAStudSolid` MechanicalFormFeature#65@`MechMod.feat` #startup #backup_startup(`FeatureBackUpGeoElem3D`#110@`MechMod.feat`)" in content
         assert "catalog_manager" not in content, "Mode A Form Feature must NOT declare catalog_manager"
 
 
@@ -99,13 +99,12 @@ def test_dico_interfaces():
             workspace_dir=tmpdir,
             feature_name="CAABoltSolid",
         )
-        dico_path = Path(tmpdir) / "CAABoltSolidFw" / "CNext" / "code" / "dictionary" / "CAABoltSolidFw.dico"
+        dico_path = Path(tmpdir) / "CAABoltSolidFw.edu" / "CNext" / "code" / "dictionary" / "CAABoltSolidFw.edu.dico"
         content = dico_path.read_text(encoding="utf-8")
         assert "CAABoltSolid    CATIBuild                   libCAABoltSolidMod" in content
         assert "CAABoltSolid    CATIBuildShape              libCAABoltSolidMod" in content
         assert "CAABoltSolid    CATIShapeFeatureProperties  libCAABoltSolidMod" in content
-        assert "CAABoltSolid    CATINavigateObject          libCAABoltSolidMod" in content
-        assert "CAABoltSolid    CATIParmPublisher           libCAABoltSolidMod" in content
+        assert "CATIPrtProceduralView" not in content
 
 
 def test_link_with_and_identity_card():
@@ -114,14 +113,14 @@ def test_link_with_and_identity_card():
             workspace_dir=tmpdir,
             feature_name="CAAPinSolid",
         )
-        imake_path = Path(tmpdir) / "CAAPinSolidFw" / "CAAPinSolidMod.m" / "Imakefile.mk"
+        imake_path = Path(tmpdir) / "CAAPinSolidFw.edu" / "CAAPinSolidMod.m" / "Imakefile.mk"
         content = imake_path.read_text(encoding="utf-8")
         # Must link topological operators & geometric objects for solid features
         assert "TopologicalOperators" in content
         assert "GeometricObjects" in content
         assert "CATMecModInterfaces" in content or "MecModInterfaces" in content
 
-        ic_path = Path(tmpdir) / "CAAPinSolidFw" / "IdentityCard" / "IdentityCard.xml"
+        ic_path = Path(tmpdir) / "CAAPinSolidFw.edu" / "IdentityCard" / "IdentityCard.xml"
         ic_content = ic_path.read_text(encoding="utf-8")
         assert 'name="ObjectSpecsModeler"' in ic_content
         assert 'name="MecModInterfaces"' in ic_content
@@ -135,7 +134,7 @@ def test_cpp_source_contracts():
             feature_name="CAAStepSolid",
             boolean_type="CATBoolRemoval",
         )
-        src_dir = Path(tmpdir) / "CAAStepSolidFw" / "CAAStepSolidMod.m" / "src"
+        src_dir = Path(tmpdir) / "CAAStepSolidFw.edu" / "CAAStepSolidMod.m" / "src"
 
         # BuildShape: builds local shape Topo C, DeleteScope, StoreProcReport(..., 0)
         bs_cpp = (src_dir / "CAAStepSolidBuildShape.cpp").read_text(encoding="utf-8")
@@ -171,12 +170,17 @@ def test_custom_parameters():
             feature_name="CAACylinderSolid",
             parameters=custom_params,
         )
-        osm = (Path(tmpdir) / "CAACylinderSolidFw" / "CNext" / "resources" / "osm" / "CAACylinderSolidCatalog.osm").read_text(encoding="utf-8")
-        assert "double `Radius` = 12.5 #in" in osm
-        assert "int `StepCount` = 4 #in" in osm
-        assert 'string `Label` = "V1" #in' in osm
+        osm = (Path(tmpdir) / "CAACylinderSolidFw.edu" / "CNext" / "resources" / "graphic" / "CAACylinderSolidCatalog.osm").read_text(encoding="utf-8")
+        assert "double `Radius` #in" in osm
+        assert "int `StepCount` #in" in osm
+        assert "string `Label` #in" in osm
 
-        h = (Path(tmpdir) / "CAACylinderSolidFw" / "CAACylinderSolidMod.m" / "LocalInterfaces" / "CAACylinderSolidAlgorithm.h").read_text(encoding="utf-8")
+        cmd_cpp = (Path(tmpdir) / "CAACylinderSolidFw.edu" / "CAACylinderSolidMod.m" / "src" / "CAACylinderSolidCreateCmd.cpp").read_text(encoding="utf-8")
+        assert "SetDouble(pKey, 12.5)" in cmd_cpp
+        assert "SetInteger(pKey, 4)" in cmd_cpp
+        assert 'SetString(pKey, CATUnicodeString("V1"))' in cmd_cpp
+
+        h = (Path(tmpdir) / "CAACylinderSolidFw.edu" / "CAACylinderSolidMod.m" / "LocalInterfaces" / "CAACylinderSolidAlgorithm.h").read_text(encoding="utf-8")
         assert "double Radius;" in h
         assert "int StepCount;" in h
         assert "CATUnicodeString Label;" in h

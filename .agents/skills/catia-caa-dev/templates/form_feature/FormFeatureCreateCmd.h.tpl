@@ -11,7 +11,7 @@
 
 class {{FEATURE_NAME}}CreateCmd : public CATStateCommand
 {
-  CATDeclareClass;
+  CmdDeclareResource({{FEATURE_NAME}}CreateCmd, CATStateCommand);
 
 public:
   {{FEATURE_NAME}}CreateCmd();

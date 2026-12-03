@@ -12,20 +12,25 @@ Key architectural boundaries:
   - `CATIBuild` builds solid result (Topo B, `BoolOper=1`, `Copy`)
       * First feature: `CreateBody + AddDomain`
       * Subsequent feature: `CATCreateDynBoolean`
-  - `CATIShapeFeatureProperties` derived from `CATMmrShapeFeaturePropertiesAdapter`
+  - `CATIShapeFeatureProperties` derived from `CATMmrShapeFeaturePropertiesAdapter` (BOA)
   - `CATIPrtProceduralView::InsertInProceduralView` mounts into PartBody
   - Imakefile.mk uses verified B28 LINK_WITH set (b28_link_with.md 3.1)
 """
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates" / "form_feature"
+
+_BOOLEAN_TO_POLARITY = {
+    "CATBoolUnion": "EltAdd",
+    "CATBoolRemoval": "EltRemove",
+    "CATBoolIntersection": "EltIntersect",
+}
 
 
 def _read_template(template_name: str) -> str:
@@ -41,6 +46,18 @@ def _sanitize_name(name: str) -> str:
     return name
 
 
+def _sanitize_framework_name(name: str) -> str:
+    if not name or not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*(\.edu)?$", name):
+        raise ValueError(
+            f"Invalid framework name '{name}': must be valid CAA framework identifier (optional .edu suffix)."
+        )
+    return name if name.endswith(".edu") else f"{name}.edu"
+
+
+def _escape_cpp_str(val: Any) -> str:
+    return str(val).replace("\\", "\\\\").replace('"', '\\"')
+
+
 def generate_form_feature(
     workspace_dir: str | Path,
     feature_name: str,
@@ -51,33 +68,41 @@ def generate_form_feature(
     parameters: Optional[List[Dict[str, Any]]] = None,
     boolean_type: str = "CATBoolUnion",
     dry_run: bool = False,
+    include_probe: bool = False,
 ) -> Dict[str, Any]:
     """Generates a complete, verified CATIA CAA Mechanical Form Feature (Mode A).
 
     Args:
         workspace_dir: Root workspace directory path.
         feature_name: Name of the form feature (e.g. CAADateStampSolid).
-        framework_name: Optional framework name (default: <feature_name>Fw).
+        framework_name: Optional framework name (default: <feature_name>Fw.edu).
         module_name: Optional module name (default: <feature_name>Mod.m).
         catalog_name: Catalog name for OSM/CATfct (default: <feature_name>Catalog).
         client_id: Client ID for CATOsmSUHandler (default: <feature_name>ClientId).
         parameters: List of parameter dicts, e.g. [{"name": "Length", "type": "double", "default": 10.0}].
         boolean_type: CGM boolean operation: "CATBoolUnion", "CATBoolRemoval", or "CATBoolIntersection".
         dry_run: If True, returns generation plan without writing files.
+        include_probe: If True, also generates <feature_name>Probe.cpp into src/ for runtime verification.
 
     Returns:
         Dict with status, generated files list, mount_mode, and interface manifest.
     """
     feature_name = _sanitize_name(feature_name)
-    fw_name = _sanitize_name(framework_name) if framework_name else f"{feature_name}Fw"
+    fw_name = _sanitize_framework_name(framework_name) if framework_name else f"{feature_name}Fw.edu"
     mod_name = module_name if module_name else f"{feature_name}Mod.m"
     if not mod_name.endswith(".m"):
         mod_name = f"{mod_name}.m"
     cat_name = catalog_name if catalog_name else f"{feature_name}Catalog"
+    if cat_name.endswith(".CATfct"):
+        cat_name = cat_name[:-7]
     cid = client_id if client_id else f"{feature_name}ClientId"
 
-    if boolean_type not in ("CATBoolUnion", "CATBoolRemoval", "CATBoolIntersection"):
-        raise ValueError(f"Unsupported boolean_type: '{boolean_type}'. Must be CATBoolUnion, CATBoolRemoval, or CATBoolIntersection.")
+    if boolean_type not in _BOOLEAN_TO_POLARITY:
+        raise ValueError(
+            f"Unsupported boolean_type: '{boolean_type}'. "
+            "Must be CATBoolUnion, CATBoolRemoval, or CATBoolIntersection."
+        )
+    polarity = _BOOLEAN_TO_POLARITY[boolean_type]
 
     params = parameters or [
         {"name": "Length", "type": "double", "default": 10.0, "comment": "Feature length in mm"},
@@ -85,11 +110,11 @@ def generate_form_feature(
         {"name": "Height", "type": "double", "default": 5.0, "comment": "Feature height in mm"},
     ]
 
-    # Generate parameter code snippets
-    osm_attrs = []
-    param_members = []
-    read_params = []
-    init_attrs = []
+    # Generate parameter code snippets (B28 OSM forbids inline default literals; defaults set via CATISpecAttrAccess)
+    osm_attrs: List[str] = []
+    param_members: List[str] = []
+    read_params: List[str] = []
+    init_attrs: List[str] = []
 
     for p in params:
         p_name = _sanitize_name(p["name"])
@@ -97,14 +122,14 @@ def generate_form_feature(
         p_def = p.get("default", 0.0)
 
         if p_type == "double":
-            osm_attrs.append(f"      double `{p_name}` = {float(p_def)} #in")
+            osm_attrs.append(f"      double `{p_name}` #in")
             param_members.append(f"  double {p_name};")
             read_params.append(
                 f"    {{\n"
-                f"      CATISpecAttribute* pAttr = piSpecAttrAccessOnThis->GetAttribute(\"{p_name}\");\n"
-                f"      if (pAttr) {{\n"
-                f"        params.{p_name} = pAttr->GetDouble();\n"
-                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      CATISpecAttrKey* pKey = piSpecAttrAccessOnThis->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        params.{p_name} = piSpecAttrAccessOnThis->GetDouble(pKey);\n"
+                f"        pKey->Release(); pKey = NULL;\n"
                 f"      }} else {{\n"
                 f"        params.{p_name} = {float(p_def)};\n"
                 f"      }}\n"
@@ -112,22 +137,22 @@ def generate_form_feature(
             )
             init_attrs.append(
                 f"    {{\n"
-                f"      CATISpecAttribute* pAttr = piAttrAccess->GetAttribute(\"{p_name}\");\n"
-                f"      if (pAttr) {{\n"
-                f"        pAttr->SetDouble({float(p_def)});\n"
-                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        piAttrAccess->SetDouble(pKey, {float(p_def)});\n"
+                f"        pKey->Release(); pKey = NULL;\n"
                 f"      }}\n"
                 f"    }}"
             )
         elif p_type == "int":
-            osm_attrs.append(f"      int `{p_name}` = {int(p_def)} #in")
+            osm_attrs.append(f"      int `{p_name}` #in")
             param_members.append(f"  int {p_name};")
             read_params.append(
                 f"    {{\n"
-                f"      CATISpecAttribute* pAttr = piSpecAttrAccessOnThis->GetAttribute(\"{p_name}\");\n"
-                f"      if (pAttr) {{\n"
-                f"        params.{p_name} = (int)pAttr->GetInteger();\n"
-                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      CATISpecAttrKey* pKey = piSpecAttrAccessOnThis->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        params.{p_name} = piSpecAttrAccessOnThis->GetInteger(pKey);\n"
+                f"        pKey->Release(); pKey = NULL;\n"
                 f"      }} else {{\n"
                 f"        params.{p_name} = {int(p_def)};\n"
                 f"      }}\n"
@@ -135,36 +160,39 @@ def generate_form_feature(
             )
             init_attrs.append(
                 f"    {{\n"
-                f"      CATISpecAttribute* pAttr = piAttrAccess->GetAttribute(\"{p_name}\");\n"
-                f"      if (pAttr) {{\n"
-                f"        pAttr->SetInteger({int(p_def)});\n"
-                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        piAttrAccess->SetInteger(pKey, {int(p_def)});\n"
+                f"        pKey->Release(); pKey = NULL;\n"
                 f"      }}\n"
                 f"    }}"
             )
         elif p_type == "string":
-            osm_attrs.append(f"      string `{p_name}` = \"{p_def}\" #in")
+            escaped_def = _escape_cpp_str(p_def)
+            osm_attrs.append(f"      string `{p_name}` #in")
             param_members.append(f"  CATUnicodeString {p_name};")
             read_params.append(
                 f"    {{\n"
-                f"      CATISpecAttribute* pAttr = piSpecAttrAccessOnThis->GetAttribute(\"{p_name}\");\n"
-                f"      if (pAttr) {{\n"
-                f"        params.{p_name} = pAttr->GetString();\n"
-                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      CATISpecAttrKey* pKey = piSpecAttrAccessOnThis->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        params.{p_name} = piSpecAttrAccessOnThis->GetString(pKey);\n"
+                f"        pKey->Release(); pKey = NULL;\n"
                 f"      }} else {{\n"
-                f"        params.{p_name} = \"{p_def}\";\n"
+                f"        params.{p_name} = CATUnicodeString(\"{escaped_def}\");\n"
                 f"      }}\n"
                 f"    }}"
             )
             init_attrs.append(
                 f"    {{\n"
-                f"      CATISpecAttribute* pAttr = piAttrAccess->GetAttribute(\"{p_name}\");\n"
-                f"      if (pAttr) {{\n"
-                f"        pAttr->SetString(\"{p_def}\");\n"
-                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        piAttrAccess->SetString(pKey, CATUnicodeString(\"{escaped_def}\"));\n"
+                f"        pKey->Release(); pKey = NULL;\n"
                 f"      }}\n"
                 f"    }}"
             )
+        else:
+            raise ValueError(f"Unsupported parameter type '{p_type}' for '{p_name}'.")
 
     str_osm_attrs = "\n".join(osm_attrs)
     str_param_members = "\n".join(param_members)
@@ -192,14 +220,14 @@ def generate_form_feature(
     )
     files_to_generate[f"{fw_name}/CNext/code/dictionary/{fw_name}.dico"] = dico_content
 
-    # 4. OSM
+    # 4. OSM (placed under CNext/resources/graphic/ for compile_osm_catalogs & sync_runtime_view)
     osm_tpl = _read_template("FormFeature.osm.tpl")
     osm_content = (
         osm_tpl.replace("{{CATALOG_NAME}}", cat_name)
         .replace("{{FEATURE_NAME}}", feature_name)
         .replace("{{OSM_ATTRIBUTES}}", str_osm_attrs)
     )
-    files_to_generate[f"{fw_name}/CNext/resources/osm/{cat_name}.osm"] = osm_content
+    files_to_generate[f"{fw_name}/CNext/resources/graphic/{cat_name}.osm"] = osm_content
 
     # 5. Algorithm Header & Source
     algo_h_tpl = _read_template("FormFeatureAlgorithm.h.tpl")
@@ -252,7 +280,10 @@ def generate_form_feature(
     files_to_generate[f"{fw_name}/{mod_name}/LocalInterfaces/{feature_name}Properties.h"] = prop_h
 
     prop_cpp_tpl = _read_template("FormFeatureProperties.cpp.tpl")
-    prop_cpp = prop_cpp_tpl.replace("{{FEATURE_NAME}}", feature_name)
+    prop_cpp = (
+        prop_cpp_tpl.replace("{{FEATURE_NAME}}", feature_name)
+        .replace("{{POLARITY}}", polarity)
+    )
     files_to_generate[f"{fw_name}/{mod_name}/src/{feature_name}Properties.cpp"] = prop_cpp
 
     # 9. CreateCmd Header & Source
@@ -264,10 +295,16 @@ def generate_form_feature(
     cmd_cpp = (
         cmd_cpp_tpl.replace("{{FEATURE_NAME}}", feature_name)
         .replace("{{CATALOG_NAME}}", cat_name)
-        .replace("{{CLIENT_ID}}", cid)
+        .replace("{{CLIENT_ID}}", _escape_cpp_str(cid))
         .replace("{{CMD_INIT_FEATURE_ATTRS}}", str_init_attrs)
     )
     files_to_generate[f"{fw_name}/{mod_name}/src/{feature_name}CreateCmd.cpp"] = cmd_cpp
+
+    # 10. Optional Runtime Probe
+    if include_probe:
+        probe_tpl = _read_template("FormFeatureProbe.cpp.tpl")
+        probe_cpp = probe_tpl.replace("{{FEATURE_NAME}}", feature_name)
+        files_to_generate[f"{fw_name}/{mod_name}/src/{feature_name}Probe.cpp"] = probe_cpp
 
     root_path = Path(workspace_dir)
     generated_paths: List[str] = []
@@ -293,8 +330,6 @@ def generate_form_feature(
             "CATIBuild",
             "CATIBuildShape",
             "CATIShapeFeatureProperties",
-            "CATINavigateObject",
-            "CATIParmPublisher",
         ],
         "files_generated": generated_paths,
         "files_count": len(generated_paths),

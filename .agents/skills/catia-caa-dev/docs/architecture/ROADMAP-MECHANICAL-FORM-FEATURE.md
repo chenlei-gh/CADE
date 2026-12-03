@@ -1,9 +1,9 @@
 # ROADMAP: CATIA CAA Mechanical Form Feature 原生实体特征开发与树挂载能力建设路线图
 
-> **文档状态**：Phase 1 ~ Phase 4 全部完成并通过验收（75 套件全绿）
+> **文档状态**：工程实现与 CADE 内部全量测试（76 套件）已通过（E1~E3 + 单测验证）；**真实 CATIA R28 (`CNEXT`) 实机运行时闭环验收（E4/E5：T1~T9 / B1~B2 / C1~C3）待执行**
 > **适用范围**：CADE (`catia-caa-dev` Skill) / CATIA V5 R28 (B28)
 > **参考原型**：`D:\Vault\FSWorkspaces\CAADateStampSolidPrototype.edu`
-> **最后更新**：2026-12-03（新增 A/B 双模式挂载）
+> **最后更新**：2026-12-03（Kernel 集成闭环与诚实验收边界修订）
 >
 > **双模式定位**：本路线图覆盖两种**互不替代**的原生树挂载能力。
 > **A 类**＝PartBody 内的原生实体特征（Mechanical Form Feature，参与实体历史链）；
@@ -278,14 +278,12 @@ flowchart LR
   * `ToolObjectImakefile.mk.tpl` / `ToolObjectIdentityCard.xml.tpl`（经 B28 验证的前置与库清单）
 * [x] **MFF-3.2c**：开发 `skills/tool_object_developer.py`（B 类），复用 `b28_link_with.md` 3.2 节的 `LINK_WITH`。
 * [x] **MFF-3.2d**：实现**双模式统一门面**（`skills/mount_selector.py`）：单一入口接受 `mount_mode ∈ {partbody, part}`，根据工具性质路由到 A/B 生成器；**禁止**将无几何工具默认为 A 类。
-* [x] **MFF-3.3**：在 `skills/kernel.py`、`capabilities.yaml`、`skills/lifecycle.yaml` 中登记新能力 `develop_form_feature`、`develop_tool_object`、`develop_custom_tool`（状态 `active`），更新 `SKILL.md` 文档路由。
-* [x] **MFF-3.4**：编写 `tests/` 针对**两个**生成引擎与门面的静态测试（含“B 类模板不得含 `CATIBuildShape`”的反向断言）与双模式共存测试，并通过 `tools/check_capabilities.py`。
+* [x] **MFF-3.3**：在 `skills/kernel.py`、`skills/cade.py`、`skills/requirements.py`、`skills/intent/`（`models.py` / `planner.py` / `task_templates.json`）、`capabilities.yaml`、`skills/lifecycle.yaml` 中登记并打通新能力 `develop_form_feature`、`develop_tool_object`、`develop_custom_tool`（状态 `active`），支持 `mount_mode` 澄清与 `ChangeSet` 原子预览/落盘/回滚；更新 `SKILL.md` 文档路由。
+* [x] **MFF-3.4**：编写 `tests/` 针对两个生成引擎、门面与 Kernel 端到端路由的静态/行为测试（含“B 类模板不得含 `CATIBuildShape`”的反向断言、B28 `.edu` / `CNext` 目录对齐断言、`ChangeSet` 预览与写盘验证，以及 `CreateFeature`/`Native`/`Diag`/`Build` 回归保护），并通过 `tools/check_capabilities.py`。
 
-**Phase 3 验收标准**：
-* 生成一套完整的测试实体特征模块（A 类）与一套工具对象模块（B 类）到隔离原型工作区（不污染正式工程）；
-* 两者分别经 `build.py` 编译 0 errors（达到 **E3**）；
-* B 类模板产物经静态断言确认**未引用** `CATIBuildShape` / `CATIBuild` / `CATIShapeFeatureProperties`；
-* `tools/check_capabilities.py` 无 Phantom 报错与契约违规。
+**Phase 3 验收状态（诚实边界）**：
+* 生成与格式校验：A/B 模板、`.edu` 框架布局、`<fw>.edu.dico`、`CNext/resources/graphic/<cat>.osm`、B28 OSM 语法及 `LINK_WITH` 静态验证已通过单测实测（`test_form_feature_developer.py` 8/8、`test_tool_object_developer.py` 6/6、`test_mount_selector.py` 5/5、`test_mff_kernel_routing.py` 7/7、`check_capabilities.py` 0 PHANTOM）。
+* **待补充实机验证（E3 模板产物端到端编译）**：已在独立 `.osm` 编译测试与既有工程验证 `mkmk` / `CATfct` 链路，但由 `form_feature_developer` 与 `tool_object_developer` 新生成的一组隔离原型工程尚未全量喂给真实 `mkmk` 编译（需连接 B28 工具链工作区实测后升级为 E3 实测）。
 
 ---
 
@@ -307,13 +305,19 @@ flowchart LR
 * [x] **MFF-4.3**：输出标准化的《T1~T9 + B1~B2 + C1~C3 验收与 E1~E5 证据矩阵报告》，凡未通过或未实测项严禁标记为完成，自动标注缺失等级。✅ 已完成
 * [x] **MFF-4.3b**：B 类探针校验：用 `CATIDescendants::GetDirectChildren` 在 Part 根节点下查证 B 类对象（**B1**）；保存/关闭/重开后校验类型、参数、聚合关系（**B2**）；**不得**用 `GetFather()` 非空作为 B1 通过依据。✅ 已完成
 * [x] **MFF-4.3c**：A/B 共存校验（**C1~C3**）：同一 CATPart 中同时插入 A 类特征与 B 类工具对象，分别校验二者存在且互不干扰（C1）、持久化后双向恢复（C2）、选择/类型识别/修改/删除均正常（C3）。✅ 已完成
-* [x] **MFF-4.4**：实现 `tests/test_form_feature_verifier.py`（7/7 通过）并注册进 `test_master.py`，全套 75 套件全绿，无残留临时文件。✅ 已完成
+* [x] **MFF-4.4**：实现 `tests/test_form_feature_verifier.py`（7/7 通过）与 `tests/test_mff_kernel_routing.py`（7/7 通过），均已注册进 `test_master.py`（全套 76 套件），并通过 `check_capabilities.py` 契约审计。✅ 单元测试与路由集成已完成
 
-**Phase 4 验收标准**：
-* A 类 T1~T9、B 类 B1~B2、共存 C1~C3 全部均有独立、可复查的运行日志与断言结论；
-* 首特征与后续特征两条路径、B 类单对象与嵌套 Set 两条路径均在真实 CATIA R28 中运行通过（达到 **E4 / E5**）；
-* **零替代规则**：A 类通过不得抵扣 B 类，反之亦然；C1~C3 必须独立实测；
-* 全套 `cade test` 及 `check_capabilities.py` 回归全绿，无残留临时文件。
+**Phase 4 验收状态（诚实区分已验证与待验证）**：
+
+| 验收项 | 当前状态 | 证据等级 | 说明 |
+|---|---|---|---|
+| C++ Probe 模板生成（`include_probe=true`）与 `form_feature_verifier.py` 评估引擎 | **已实测通过** | 单测 / 静态 | `test_form_feature_verifier.py`（7/7）与 `test_mff_kernel_routing.py`（7/7）验证通过，未传 Probe 时严格返回 `NOT_EVALUATED` |
+| `Kernel(ANALYZE)` 调度 `verify_form_feature` / `verify_tool_object` | **已实测通过** | 单测 / 集成 | 路由、`mount_mode` 判定、`E1~E5` 等级计算与回归保护全部通过 |
+| **A 类实机 T1~T9**（`CNEXT` 进程内 Update / `CATBody` / `ResultIN/OUT` / `Save&Reopen` / 下游 EdgeFillet） | **待实机验证** | **未达 E4/E5** | 尚未在真实 CATIA R28 `CNEXT` 会话中加载编译后的 Probe 并跑通全部 9 项 |
+| **B 类实机 B1~B2**（`CATIDescendants::GetDirectChildren` / 持久化恢复） | **待实机验证** | **未达 E4/E5** | 尚未在真实 CATIA R28 `CNEXT` 会话中实测 |
+| **A/B 共存实机 C1~C3**（同 Part 共存 / 双向恢复 / CRUD） | **待实机验证** | **未达 E4/E5** | 尚未在真实 CATIA R28 `CNEXT` 会话中实测 |
+
+> **零替代铁律重申**：上述单元测试通过**不代表** E4/E5 运行时验收通过；在隔离 CATIA R28 原型工作区执行完真实 `mkmk` 编译 + `CNEXT` 实时 Probe 验证前，不得宣称 T1~T9 / B1~B2 / C1~C3 达到 E4/E5。
 
 ---
 
@@ -330,22 +334,28 @@ flowchart LR
 * `[修改]` `.agents/skills/catia-caa-dev/skills/build.py`（增加 `.osm -> .CATfct` 转换 `compile_osm_catalogs` 及 `resources/graphic/*.CATfct` 同步）✅ Phase 2 完成
 * `[新增]` `.agents/skills/catia-caa-dev/tests/test_feature_catalog_sync.py`（MFF-2.4 Catalog 同步单元测试）✅ Phase 2 完成
 * `[新增]` `.agents/skills/catia-caa-dev/tests/test_osm_catalog_compile.py`（MFF-2.3 / MFF-2.5 OSM 编译与校验全功能测试）✅ Phase 2 完成
-* `[新增]` `.agents/skills/catia-caa-dev/skills/form_feature_developer.py`（A 类生成器）✅ Phase 3 完成
-* `[新增]` `.agents/skills/catia-caa-dev/skills/tool_object_developer.py`（B 类生成器）✅ Phase 3 完成
+* `[新增]` `.agents/skills/catia-caa-dev/skills/form_feature_developer.py`（A 类生成器，已对齐 B28 `.edu` / `CNext` / `<fw>.edu.dico` / `include_probe`）✅ Phase 3 完成
+* `[新增]` `.agents/skills/catia-caa-dev/skills/tool_object_developer.py`（B 类生成器，已对齐 B28 `.edu` / `CNext` / `<fw>.edu.dico` 与 `MechanicalSet@`MechMod.feat`` OSM 语法）✅ Phase 3 完成
 * `[新增]` `.agents/skills/catia-caa-dev/skills/mount_selector.py`（双模式统一选型门面）✅ Phase 3 完成
-* `[新增]` `.agents/skills/catia-caa-dev/skills/form_feature_verifier.py`（运行时验证引擎）✅ Phase 4 完成
+* `[新增]` `.agents/skills/catia-caa-dev/skills/form_feature_verifier.py`（运行时验证引擎与 E1~E5 评估）✅ Phase 4 完成
 * `[新增]` `.agents/skills/catia-caa-dev/tools/verify_form_feature.py`（验证 CLI 入口）✅ Phase 4 完成
+* `[修改]` `.agents/skills/catia-caa-dev/skills/kernel.py`（接入 MFF/ToolObject 调度、`ChangeSet` 原子预览/落盘/回滚与 `verify_form_feature` 分析路由，修正 `ChangeSet` 绝对路径基准）✅ 集成完成
+* `[修改]` `.agents/skills/catia-caa-dev/skills/cade.py`（CLI 接入 `develop_form_feature` / `develop_tool_object` / `develop_custom_tool` / `verify_form_feature`）✅ 集成完成
+* `[修改]` `.agents/skills/catia-caa-dev/skills/requirements.py`（补充 `mount_mode` 等 MFF 澄清规则，禁止无模式静默猜测）✅ 集成完成
+* `[修改]` `.agents/skills/catia-caa-dev/skills/intent/models.py`、`planner.py`、`templates/task_templates.json`（Intent 模型、规划器与任务模板对齐）✅ 集成完成
 * `[修改]` `.agents/skills/catia-caa-dev/capabilities.yaml`（登记 `develop_form_feature`、`develop_tool_object`、`develop_custom_tool`、`verify_form_feature`）✅ Phase 3/4 完成
 * `[修改]` `.agents/skills/catia-caa-dev/skills/lifecycle.yaml`（登记新能力生命周期 active）✅ Phase 3/4 完成
 * `[修改]` `.agents/skills/catia-caa-dev/SKILL.md`（补充路由说明与使用文档）✅ Phase 3/4 完成
 
-### 6.3 模板与测试（Phase 3 ~ 4）
+### 6.3 模板、测试与文档（Phase 3 ~ 4）
 * `[新增]` `.agents/skills/catia-caa-dev/templates/form_feature/*`（A 类完整规范模板集 + C++ Probe 模板）✅ Phase 3/4 完成
 * `[新增]` `.agents/skills/catia-caa-dev/templates/tool_object/*`（B 类模板集）✅ Phase 3 完成
 * `[新增]` `.agents/skills/catia-caa-dev/tests/test_form_feature_developer.py`（A 类测试套件 8/8）✅ Phase 3 完成
 * `[新增]` `.agents/skills/catia-caa-dev/tests/test_tool_object_developer.py`（B 类测试套件 6/6）✅ Phase 3 完成
 * `[新增]` `.agents/skills/catia-caa-dev/tests/test_mount_selector.py`（门面与双模式共存测试套件 5/5）✅ Phase 3 完成
-* `[新增]` `.agents/skills/catia-caa-dev/tests/test_form_feature_verifier.py`（Phase 4 运行时验证测试套件 7/7）✅ Phase 4 完成
+* `[新增]` `.agents/skills/catia-caa-dev/tests/test_form_feature_verifier.py`（运行时验证引擎测试套件 7/7）✅ Phase 4 完成
+* `[新增]` `.agents/skills/catia-caa-dev/tests/test_mff_kernel_routing.py`（Kernel 端到端路由、写盘、澄清与回归保护测试套件 7/7）✅ 集成完成
+* `[修改]` `.agents/skills/catia-caa-dev/tests/test_master.py`、`tests/README.md`、`README.md`（注册 `L1-6`~`L1-10`，更新套件基线计数至 76）✅ 集成完成
 
 ---
 

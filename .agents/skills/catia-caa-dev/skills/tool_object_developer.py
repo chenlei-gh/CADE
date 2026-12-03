@@ -6,7 +6,7 @@ Generates production-grade CATIA V5 Independent Tool Object modules mounted
 under the Part root node (outside PartBody).
 
 Key architectural boundaries:
-  - Startup inherits `MechanicalSet#129` or `MechanicalElement#127`
+  - Startup inherits `MechanicalSet@MechMod.feat` or `MechanicalElement@MechMod.feat`
   - NEVER implements `CATIBuild` or `CATIBuildShape` (strictly non-topological)
   - NEVER derives `CATIShapeFeatureProperties`
   - Mounts to Part root node via `CATIDescendants::Append`
@@ -16,10 +16,9 @@ Key architectural boundaries:
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates" / "tool_object"
@@ -38,6 +37,18 @@ def _sanitize_name(name: str) -> str:
     return name
 
 
+def _sanitize_framework_name(name: str) -> str:
+    if not name or not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*(\.edu)?$", name):
+        raise ValueError(
+            f"Invalid framework name '{name}': must be valid CAA framework identifier (optional .edu suffix)."
+        )
+    return name if name.endswith(".edu") else f"{name}.edu"
+
+
+def _escape_cpp_str(val: Any) -> str:
+    return str(val).replace("\\", "\\\\").replace('"', '\\"')
+
+
 def generate_tool_object(
     workspace_dir: str | Path,
     tool_name: str,
@@ -54,7 +65,7 @@ def generate_tool_object(
     Args:
         workspace_dir: Root workspace directory path.
         tool_name: Name of the tool object (e.g. CADEToolConfig).
-        framework_name: Optional framework name (default: <tool_name>Fw).
+        framework_name: Optional framework name (default: <tool_name>Fw.edu).
         module_name: Optional module name (default: <tool_name>Mod.m).
         catalog_name: Catalog name for OSM/CATfct (default: <tool_name>Catalog).
         client_id: Client ID for CATOsmSUHandler (default: <tool_name>ClientId).
@@ -66,34 +77,32 @@ def generate_tool_object(
         Dict with status, generated files list, mount_mode, and interface manifest.
     """
     tool_name = _sanitize_name(tool_name)
-    fw_name = _sanitize_name(framework_name) if framework_name else f"{tool_name}Fw"
+    fw_name = _sanitize_framework_name(framework_name) if framework_name else f"{tool_name}Fw.edu"
     mod_name = module_name if module_name else f"{tool_name}Mod.m"
     if not mod_name.endswith(".m"):
         mod_name = f"{mod_name}.m"
     cat_name = catalog_name if catalog_name else f"{tool_name}Catalog"
+    if cat_name.endswith(".CATfct"):
+        cat_name = cat_name[:-7]
     cid = client_id if client_id else f"{tool_name}ClientId"
 
     if tool_type not in ("set", "element"):
         raise ValueError(f"Invalid tool_type '{tool_type}': must be either 'set' or 'element'.")
 
     if tool_type == "set":
-        startup_index = "129"
-        base_ref = "#subsuOf(`MechanicalSet`#129@`MechMod.feat`)"
-        backup_ref = "`MechanicalSet`@`MechMod.feat`"
-        super_type = "MechanicalSet#129@MechMod.feat"
+        base_ref = "MechanicalSet@`MechMod.feat`"
+        super_type = "MechanicalSet@MechMod.feat"
     else:
-        startup_index = "127"
-        base_ref = "#subsuOf(`MechanicalElement`#127@`MechMod.feat`)"
-        backup_ref = "`MechanicalElement`@`MechMod.feat`"
-        super_type = "MechanicalElement#127@MechMod.feat"
+        base_ref = "MechanicalElement@`MechMod.feat`"
+        super_type = "MechanicalElement@MechMod.feat"
 
     params = parameters or [
         {"name": "ToolEnabled", "type": "int", "default": 1, "comment": "Enable/Disable flag"},
         {"name": "ConfigVersion", "type": "string", "default": "1.0", "comment": "Tool configuration version"},
     ]
 
-    osm_attrs = []
-    init_attrs = []
+    osm_attrs: List[str] = []
+    init_attrs: List[str] = []
 
     for p in params:
         p_name = _sanitize_name(p["name"])
@@ -101,38 +110,41 @@ def generate_tool_object(
         p_def = p.get("default", 0)
 
         if p_type == "int":
-            osm_attrs.append(f"      int `{p_name}` = {int(p_def)} #in")
+            osm_attrs.append(f"      int `{p_name}` #in")
             init_attrs.append(
                 f"    {{\n"
-                f"      CATISpecAttribute* pAttr = piAttrAccess->GetAttribute(\"{p_name}\");\n"
-                f"      if (pAttr) {{\n"
-                f"        pAttr->SetInteger({int(p_def)});\n"
-                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        piAttrAccess->SetInteger(pKey, {int(p_def)});\n"
+                f"        pKey->Release(); pKey = NULL;\n"
                 f"      }}\n"
                 f"    }}"
             )
         elif p_type == "string":
-            osm_attrs.append(f"      string `{p_name}` = \"{p_def}\" #in")
+            escaped_def = _escape_cpp_str(p_def)
+            osm_attrs.append(f"      string `{p_name}` #in")
             init_attrs.append(
                 f"    {{\n"
-                f"      CATISpecAttribute* pAttr = piAttrAccess->GetAttribute(\"{p_name}\");\n"
-                f"      if (pAttr) {{\n"
-                f"        pAttr->SetString(\"{p_def}\");\n"
-                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        piAttrAccess->SetString(pKey, CATUnicodeString(\"{escaped_def}\"));\n"
+                f"        pKey->Release(); pKey = NULL;\n"
                 f"      }}\n"
                 f"    }}"
             )
         elif p_type == "double":
-            osm_attrs.append(f"      double `{p_name}` = {float(p_def)} #in")
+            osm_attrs.append(f"      double `{p_name}` #in")
             init_attrs.append(
                 f"    {{\n"
-                f"      CATISpecAttribute* pAttr = piAttrAccess->GetAttribute(\"{p_name}\");\n"
-                f"      if (pAttr) {{\n"
-                f"        pAttr->SetDouble({float(p_def)});\n"
-                f"        pAttr->Release(); pAttr = NULL;\n"
+                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        piAttrAccess->SetDouble(pKey, {float(p_def)});\n"
+                f"        pKey->Release(); pKey = NULL;\n"
                 f"      }}\n"
                 f"    }}"
             )
+        else:
+            raise ValueError(f"Unsupported parameter type '{p_type}' for '{p_name}'.")
 
     str_osm_attrs = "\n".join(osm_attrs)
     str_init_attrs = "\n".join(init_attrs)
@@ -148,7 +160,7 @@ def generate_tool_object(
     imake_content = _read_template("ToolObjectImakefile.mk.tpl")
     files_to_generate[f"{fw_name}/{mod_name}/Imakefile.mk"] = imake_content
 
-    # 3. Dictionary (strictly CATINavigateObject + CATIParmPublisher)
+    # 3. Dictionary (strictly CATINavigateObject — never topological build interfaces)
     dico_tpl = _read_template("ToolObject.dico.tpl")
     dico_content = (
         dico_tpl.replace("{{TOOL_NAME}}", tool_name)
@@ -156,17 +168,15 @@ def generate_tool_object(
     )
     files_to_generate[f"{fw_name}/CNext/code/dictionary/{fw_name}.dico"] = dico_content
 
-    # 4. OSM
+    # 4. OSM (placed under CNext/resources/graphic/ for compile_osm_catalogs & sync_runtime_view)
     osm_tpl = _read_template("ToolObject.osm.tpl")
     osm_content = (
         osm_tpl.replace("{{CATALOG_NAME}}", cat_name)
         .replace("{{TOOL_NAME}}", tool_name)
-        .replace("{{STARTUP_INDEX}}", startup_index)
         .replace("{{BASE_STARTUP_REF}}", base_ref)
-        .replace("{{BACKUP_STARTUP_REF}}", backup_ref)
         .replace("{{OSM_ATTRIBUTES}}", str_osm_attrs)
     )
-    files_to_generate[f"{fw_name}/CNext/resources/osm/{cat_name}.osm"] = osm_content
+    files_to_generate[f"{fw_name}/CNext/resources/graphic/{cat_name}.osm"] = osm_content
 
     # 5. Navigate Header & Source
     nav_h_tpl = _read_template("ToolObjectNavigate.h.tpl")
@@ -186,7 +196,7 @@ def generate_tool_object(
     cmd_cpp = (
         cmd_cpp_tpl.replace("{{TOOL_NAME}}", tool_name)
         .replace("{{CATALOG_NAME}}", cat_name)
-        .replace("{{CLIENT_ID}}", cid)
+        .replace("{{CLIENT_ID}}", _escape_cpp_str(cid))
         .replace("{{CMD_INIT_TOOL_ATTRS}}", str_init_attrs)
     )
     files_to_generate[f"{fw_name}/{mod_name}/src/{tool_name}CreateCmd.cpp"] = cmd_cpp
@@ -214,7 +224,6 @@ def generate_tool_object(
         "super_type": super_type,
         "interfaces": [
             "CATINavigateObject",
-            "CATIParmPublisher",
         ],
         "files_generated": generated_paths,
         "files_count": len(generated_paths),

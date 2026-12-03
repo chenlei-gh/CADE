@@ -30,6 +30,7 @@
 #include "CATDynBoolean.h"
 #include "CATDynOperatorDef.h"
 #include "CATLISTV_CATBaseUnknown.h"
+#include "CATLISTV_CATISpecAttribute.h"
 #include "CATListOfCATUnicodeString.h"
 #include "CATUnicodeString.h"
 #include "CATErrorMacros.h"
@@ -82,14 +83,14 @@ HRESULT {{FEATURE_NAME}}Build::Build()
       if (shapeOk == 0)
       {
         CATMfErrUpdate *pErr = new CATMfErrUpdate();
-        pErr->SetDiagnostic(1, CATUnicodeString("BuildShape returned failure (0)"));
+        pErr->SetDiagnostic(CATUnicodeString("BuildShape returned failure (0)"));
         CATThrow(pErr);
       }
     }
     else
     {
       CATMfErrUpdate *pErr = new CATMfErrUpdate();
-      pErr->SetDiagnostic(1, CATUnicodeString("Failed to query CATIBuildShape on feature"));
+      pErr->SetDiagnostic(CATUnicodeString("Failed to query CATIBuildShape on feature"));
       CATThrow(pErr);
     }
 
@@ -106,7 +107,7 @@ HRESULT {{FEATURE_NAME}}Build::Build()
     if (FAILED(rc) || !pIShapeFeatureBodyOnThis)
     {
       CATMfErrUpdate *pErr = new CATMfErrUpdate();
-      pErr->SetDiagnostic(1, CATUnicodeString("Failed to query CATIShapeFeatureBody"));
+      pErr->SetDiagnostic(CATUnicodeString("Failed to query CATIShapeFeatureBody"));
       CATThrow(pErr);
     }
 
@@ -179,7 +180,7 @@ HRESULT {{FEATURE_NAME}}Build::Build()
     if (spCATBodyOnThis == NULL_var)
     {
       CATMfErrUpdate *pErr = new CATMfErrUpdate();
-      pErr->SetDiagnostic(1, CATUnicodeString("The feature has no shape (Topo C is null)."));
+      pErr->SetDiagnostic(CATUnicodeString("The feature has no shape (Topo C is null)."));
       CATThrow(pErr);
     }
 
@@ -202,7 +203,7 @@ HRESULT {{FEATURE_NAME}}Build::Build()
     if (FAILED(rc) || !piProcReport)
     {
       CATMfErrUpdate *pErr = new CATMfErrUpdate();
-      pErr->SetDiagnostic(1, CATUnicodeString("Failed to query CATIMfProcReport"));
+      pErr->SetDiagnostic(CATUnicodeString("Failed to query CATIMfProcReport"));
       CATThrow(pErr);
     }
 
@@ -239,7 +240,7 @@ HRESULT {{FEATURE_NAME}}Build::Build()
     if (!piGeomFactory)
     {
       CATMfErrUpdate *pErr = new CATMfErrUpdate();
-      pErr->SetDiagnostic(1, CATUnicodeString("Failed to obtain CATGeoFactory"));
+      pErr->SetDiagnostic(CATUnicodeString("Failed to obtain CATGeoFactory"));
       CATThrow(pErr);
     }
 
@@ -301,7 +302,7 @@ HRESULT {{FEATURE_NAME}}Build::Build()
     else
     {
       CATMfErrUpdate *pErr = new CATMfErrUpdate();
-      pErr->SetDiagnostic(1, CATUnicodeString("Solid Build produced null result body"));
+      pErr->SetDiagnostic(CATUnicodeString("Solid Build produced null result body"));
       CATThrow(pErr);
     }
   }
