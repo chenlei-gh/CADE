@@ -20,6 +20,7 @@ class IntentType(Enum):
     CREATE_INTERFACE = "CreateInterface"
     CREATE_COMPONENT = "CreateComponent"
     CREATE_WORKBENCH = "CreateWorkbench"
+    CREATE_WORKSHOP = "CreateWorkshop"
     CREATE_EXTENSION = "CreateExtension"
     CREATE_DIALOG = "CreateDialog"
     CREATE_MODULE = "CreateModule"

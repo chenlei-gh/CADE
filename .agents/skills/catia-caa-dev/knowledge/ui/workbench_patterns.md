@@ -14,6 +14,8 @@ tags: [ui, workbench, addin]
 
 # CAA Workbench & Addin Patterns
 
+本文件只覆盖已有应用里的 Addin。`create_workbench()` 生成 `CATIAfrGeneralWksAddin`，不会在「开始」菜单里新增应用。开始菜单应用是 `CATIWorkshop` 加文档编辑器，见 [workshop_application.md](workshop_application.md)。
+
 ## ⚠️ 重要修正
 
 之前版本以下 API 经核实**不存在或签名错误**：
@@ -134,3 +136,4 @@ CATCmdContainer* ATModuleAddin::CreateToolbars() {
 - [ ] `CreateCommands()` 注册所有命令；`CreateToolbars()` 只挂需显示的
 - [ ] Toolbar 用 `NewAccess`/`SetAccessChild`/`SetAccessNext` 宏链，**禁止发明 `AddCommand`/`CATCmdMenu`**
 - [ ] .dico 条目：`AddinClass CATIAfrGeneralWksAddin libYourModule`
+- [ ] 不要用本文件生成「开始」菜单应用；那是 `CATIWorkshop`，见 [workshop_application.md](workshop_application.md)

@@ -9,7 +9,8 @@ Design principle:
 Atomic Skills (what AI actually calls):
   Query:      analyze_workspace, list_modules, list_commands, list_workbenches
   Create:     create_framework, create_module, create_command, create_workbench,
-              create_dialog, create_interface, create_component, add_command_to_workbench
+              create_workshop, create_dialog, create_interface, create_component,
+              add_command_to_workbench
   Delete:     delete_command, delete_module (removes ALL related files)
   Build:      build_workspace, run_catia
 
@@ -182,7 +183,7 @@ class ActionContext:
 
 
 def _error(msg: str) -> Dict:
-    return {"status": "error", "message": msg, "changeset": None}
+    return {"status": "error", "message": msg, "error": msg, "changeset": None}
 
 
 def finalize_authorization_object(cs: ChangeSet, workspace_root: Path) -> Dict:
@@ -1107,6 +1108,49 @@ def create_workbench(
     )
 
     return _result(master_cs, ctx.workspace_root)
+
+
+def inspect_create_workshop(
+    ctx: ActionContext,
+    workshop_name: str,
+    *,
+    framework: Optional[str] = None,
+    module: Optional[str] = None,
+    cs: Optional[ChangeSet] = None,
+    guid_seed: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Inspect workspace to compute a deterministic WorkshopCreatePlan (Schema 2.0).
+
+    Gates:
+      Gate 1: Name validation & collision audit
+      Gate 2: Target host module & SHARED LIBRARY audit
+      Gate 3: IdentityCard.xml prereq audit (System, ApplicationFrame, ObjectModelerBase)
+      Gate 4: Imakefile.mk library audit (JS0GROUP, CATApplicationFrame, CATObjectModelerBase)
+      Gate 5: Dictionary (*.dico) 5 lines & factory (*.fact) 2 lines plan
+      Gate 6: Code & resource generation planning (17 source/header files, 5 resources)
+      Gate 7: Deterministic WorkshopCreatePlan (schema 2.0) with byte snapshots
+    """
+    from workshop_application import inspect_create_workshop as _inspect
+    return _inspect(ctx, workshop_name, framework=framework, module=module, cs=cs, guid_seed=guid_seed)
+
+
+def create_workshop(
+    ctx: ActionContext,
+    name: str,
+    framework: Optional[str] = None,
+    *,
+    module: Optional[str] = None,
+    plan: Optional[Dict[str, Any]] = None,
+    cs: Optional[ChangeSet] = None,
+    guid_seed: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Create a complete CATIA Workshop Application (Start Menu Application).
+
+    Executes atomic creation of a native CATIA Workshop + default Workbench,
+    along with required interfaces, factory implementations, and local TIE bridges.
+    """
+    from workshop_application import create_workshop as _create
+    return _create(ctx, name, framework=framework, module=module, plan=plan, cs=cs, guid_seed=guid_seed)
 
 
 def create_dialog(
@@ -6245,6 +6289,7 @@ ACTIONS = {
     "list-commands": (list_commands, "List all commands"),
     "list-workbenches": (list_workbenches, "List all workbenches"),
     "list-interfaces": (list_interfaces, "List all interfaces"),
+    "create-workshop": (create_workshop, "Create a CATIA Workshop Application"),
     "get-dependencies": (get_dependencies, "Get entity dependencies"),
     "get-dependents": (get_dependents, "Get entities that depend on this"),
     "visualize": (visualize_dependencies, "Generate dependency diagram"),

@@ -24,7 +24,7 @@ PRIORITY_MAP = {
     "create_interface": 2,
     "create_feature": 3, "create_factory": 3, "create_extension": 3,
     "create_command": 4, "create_command_header": 5, "create_dialog": 5,
-    "create_workbench": 5, "create_addin": 5,
+    "create_workbench": 5, "create_workshop": 5, "create_addin": 5,
     "register_catalog": 6, "register_nls": 6,
     "update_imakefile": 7,
     "create_readme": 8, "create_architecture_doc": 8,

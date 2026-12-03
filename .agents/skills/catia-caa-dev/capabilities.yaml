@@ -187,12 +187,15 @@ capabilities:
     note: --preview 只生成 ChangeSet 不应用（可评审后再执行，配合 rollback）
 
   - name: create_component
-    description: 创建 CAA 构件（command/feature/extension/workbench/dialog/interface/module/framework）
+    description: 创建 CAA 构件（command/feature/extension/workbench/workshop/dialog/interface/module/framework）
     triggers:
       - 创建command
       - 创建feature
       - 新建命令
       - 新建模块
+      - 创建workshop
+      - 新建工作台应用
+      - 新建开始菜单应用
       - create
     bindings:
       cli: cade create <类型> <名称> <模块>

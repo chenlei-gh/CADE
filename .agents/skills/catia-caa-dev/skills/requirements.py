@@ -458,6 +458,7 @@ class RequirementsClarifier:
         )) or (domain in ("visualization", "notification") and not any(k in req_lower for k in ("创建特征", "新建特征", "create feature", "make feature")))
 
         explicit_mapping = [
+            (("开始菜单应用", "开始菜单", "workshop", "start menu"), "CreateWorkshop"),
             (("对话框", "dialog"), "CreateDialog"),
             (("命令", "command"), "CreateCommand"),
             (("特征", "feature"), "CreateFeature"),
@@ -827,9 +828,9 @@ class UIGeneratorClarifier:
                             "创建", "新建", "生成", "添加", "增加", "建立",
                             "实现", "implement"]
     CONSTRUCT_NOUNS = ["extension", "component", "interface", "command",
-                       "dialog", "workbench", "feature", "addin", "module",
+                       "dialog", "workbench", "workshop", "feature", "addin", "module",
                        "framework", "扩展", "组件", "接口", "命令", "对话框",
-                       "工作台", "特征", "模块", "框架"]
+                       "工作台", "开始菜单", "开始菜单应用", "特征", "模块", "框架"]
 
     # ── Public API ──────────────────────────────────────────
 

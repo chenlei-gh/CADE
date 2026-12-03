@@ -381,9 +381,13 @@ class ChainCandidate:
         self.source_path: str = ""
         self.index_sha256: str = ""
         self.index_schema: str = ""
-        # Live explore() emits only root_matched_metadata_unverified or unknown.
-        # "consistent" is accepted by Kernel but no production path writes it.
+        # unknown: no index, or the indexed CAADoc root is not this root.
+        # root_matched_metadata_unverified: root matches, but this file's
+        # recorded tokens do not cover the recovered steps.
+        # consistent: every step type and method call is present in the index
+        # record of this exact file. Kernel accepts only this label.
         self.index_consistency: str = "unknown"
+        self.index_consistency_gaps: List[str] = []
         self.parse_status: str = "ok"  # ok | unsupported_syntax | unparsed
 
     def to_dict(self) -> dict:
@@ -417,6 +421,7 @@ class ChainCandidate:
             "index_sha256": self.index_sha256,
             "index_schema": self.index_schema,
             "index_consistency": self.index_consistency,
+            "index_consistency_gaps": self.index_consistency_gaps,
             "parse_status": self.parse_status,
             "verified_steps_count": verified_count,
             "ambiguous_steps_count": ambiguous_count,
@@ -605,6 +610,68 @@ class ChainExplorer:
             return hashlib.sha256(raw).hexdigest(), str(meta.get("schema", ""))
         except Exception:
             return "", ""
+
+    @staticmethod
+    def _step_index_tokens(step: "ChainStep") -> Tuple[Set[str], Set[str]]:
+        """Types and method names a step claims, in the index's own vocabulary.
+
+        UseCaseIndex stores included CATI* names and called method names. It
+        does not store variables, line numbers, or argument order, so those
+        cannot be part of this check. A type that is not an included CATI*
+        name is reported as a gap rather than silently dropped.
+        """
+        types: Set[str] = set()
+        for type_name in (step.caller_type, step.result_type, step.target_name):
+            normalized = _normalize_type(type_name or "")
+            if normalized.startswith("CATI") and normalized != "CATI":
+                types.add(normalized)
+            elif normalized.startswith("CAT") and normalized not in {"", "CAT"}:
+                types.add(normalized)
+        methods: Set[str] = set()
+        if step.kind == "method_call" and step.method_name:
+            methods.add(step.method_name)
+        elif step.kind == "query_interface":
+            methods.add("QueryInterface")
+        return types, methods
+
+    def _match_index_metadata(
+        self,
+        candidate: "ChainCandidate",
+        record: dict,
+        root_matched: bool,
+    ) -> Tuple[str, List[str]]:
+        """Check one candidate against the index record of its own file.
+
+        Root identity is necessary and not sufficient. ``consistent`` means
+        every CAT* type and method call recovered from the parsed source is
+        present in that file's recorded interfaces, symbols, or methods.
+        Anything else stays unverified. This method never invents tokens.
+        """
+        if not root_matched or not isinstance(record, dict):
+            return "unknown", ["indexed CAADoc root does not match the parsed source root"]
+
+        interfaces = set(record.get("interfaces") or [])
+        symbols = set(record.get("symbols") or [])
+        methods = set(record.get("methods") or [])
+        known_types = interfaces | symbols
+        gaps: List[str] = []
+        checked = 0
+
+        for step in candidate.steps:
+            step_types, step_methods = self._step_index_tokens(step)
+            checked += len(step_types) + len(step_methods)
+            for type_name in sorted(step_types):
+                if type_name not in known_types:
+                    gaps.append(f"{candidate.file}: type {type_name} not in index record")
+            for method_name in sorted(step_methods):
+                if method_name not in methods:
+                    gaps.append(f"{candidate.file}: method {method_name} not in index record")
+
+        if not checked:
+            gaps.append(f"{candidate.file}: parsed steps expose no indexable type or method")
+        if gaps:
+            return "root_matched_metadata_unverified", gaps
+        return "consistent", []
 
     def _bind_source(self, cpp_path: Path) -> Tuple[str, str, str]:
         """Read source once and hash those exact bytes."""

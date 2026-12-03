@@ -31,9 +31,9 @@ Supported types (17 validated B28 templates):
     commandheader    Command Header (menu binding)
 
   Workbench System:
-    workbench        CATWorkbench
+    workbench        legacy template; inherits CATCmdWorkbench, not the official workbench
     addin            Workbench Addin (inject commands)
-    workshopaddin    Workshop Addin (extend workshop)
+    workshopaddin    NOT a CATIWorkshop. InitWorkshop does not exist. Do not use for Start menu apps
 
   UI System:
     dialog           Dialog

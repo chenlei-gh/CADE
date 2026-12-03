@@ -974,6 +974,8 @@ class Kernel:
                 name = "MyFeature"
             elif intent_type == "CreateWorkbench":
                 name = "MyWorkbench"
+            elif intent_type == "CreateWorkshop":
+                name = "MyWorkshop"
             else:
                 return None
 
@@ -2600,6 +2602,7 @@ class Kernel:
                 create_interface,
                 create_module,
                 create_workbench,
+                create_workshop,
                 create_component,
             )
             from intents import create_executable_command, create_feature, create_extension
@@ -2633,6 +2636,8 @@ class Kernel:
                 result = create_module(ctx, framework_name=framework, module_name=name)
             elif intent_type == "CreateWorkbench":
                 result = create_workbench(ctx, name=name, framework=framework)
+            elif intent_type == "CreateWorkshop":
+                result = create_workshop(ctx, name=name, framework=framework, module=module)
             elif intent_type == "CreateInterface":
                 result = create_interface(ctx, name=name, module=module, framework=framework)
             elif intent_type == "CreateDialog":
@@ -3157,7 +3162,7 @@ class Kernel:
                 intent_part = request[:m.start()]
 
         # ── Name patterns (scoped to intent_part) ──
-        CN_TYPES = r'(?:命令|对话框|特征|工作台|模块|框架)'
+        CN_TYPES = r'(?:开始菜单应用|开始菜单|Workshop|workshop|命令|对话框|特征|工作台|模块|框架)'
         # EN: "create command <Name>" / "make a <Name>"
         m = re.search(r'(?:create|make|generate)\s+(?:a\s+)?' + ID + r'\s+(' + ID + ')', intent_part)
         if m:

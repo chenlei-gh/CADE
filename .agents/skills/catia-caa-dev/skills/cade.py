@@ -590,7 +590,7 @@ def cmd_create(args):
     """Create via Kernel — all types routed through develop()."""
     if not args:
         print("Usage: cade create <type> <name> <module> [options]")
-        print("  type: command | feature | extension | workbench | dialog | interface | module | framework")
+        print("  type: command | feature | extension | workbench | workshop | dialog | interface | module | framework")
         return
     sub = args[0].lower()
     name = args[1] if len(args) > 1 else ""
@@ -996,6 +996,8 @@ def cmd_plan(args):
         "dialog": IntentType.CREATE_DIALOG,
         "workbench": IntentType.CREATE_WORKBENCH,
         "wb": IntentType.CREATE_WORKBENCH,
+        "workshop": IntentType.CREATE_WORKSHOP,
+        "wks": IntentType.CREATE_WORKSHOP,
         "interface": IntentType.CREATE_INTERFACE,
         "component": IntentType.CREATE_COMPONENT,
         "extension": IntentType.CREATE_EXTENSION,

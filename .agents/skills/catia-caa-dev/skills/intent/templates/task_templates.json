@@ -64,6 +64,15 @@
     ]
   },
 
+  "CreateWorkshop": {
+    "description": "Create a CATIA Workshop Application (Start Menu Application)",
+    "risk": "medium",
+    "steps": [
+      {"action": "ensure_module",      "params": {"name": "$module", "framework": "$framework"}},
+      {"action": "create_workshop",    "params": {"name": "$name", "module": "$module", "framework": "$framework"}}
+    ]
+  },
+
   "CreateModule": {
     "description": "Create a new CAA module",
     "risk": "low",

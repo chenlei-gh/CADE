@@ -1409,6 +1409,7 @@ python tests/test_master.py --quick
 │   ├── icon_studio.py                # Universal Icon Studio: 512 Master RGBA, 22 Normal + 32 Large 8-bit BMP (#C0C0C0 Palette[0]), one-click deploy
 │   ├── maintenance_context.py        # 维护任务轻量上下文与构建证据持久化（P3-A）
 │   ├── provenance_guard.py           # 变更来源审计（Provenance Guard；未登记变更入账阻断）
+│   ├── workshop_application.py       # 开始菜单应用工作区生成器（Workshop Application, Schema 2.0, CATIWorkshop/CATIWorkbench）
 │   ├── repair.py                     # Repair Loop (v3.0)
 │   ├── token_optimizer.py            # AI Token 优化器
 │   ├── docgen.py                     # 文档生成器
