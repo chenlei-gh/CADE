@@ -1377,6 +1377,7 @@ python tests/test_master.py --quick
 │   ├── form_feature_developer.py     # Mode A 实体特征生成器 (MFF Phase 3)
 │   ├── tool_object_developer.py      # Mode B 独立工具对象生成器 (MFF Phase 3)
 │   ├── mount_selector.py             # 双模式模型树挂载门面 (MFF Phase 3)
+│   ├── package_mount_rules.py        # A/B/Host package 纯规则，未接入生成路由
 │   ├── form_feature_verifier.py      # 实体特征与工具对象运行时验证器 (MFF Phase 4)
 │   ├── meta_model.py                 # Rich Domain Model (8 实体)
 │   ├── analyzer.py                   # 工作区分析器
