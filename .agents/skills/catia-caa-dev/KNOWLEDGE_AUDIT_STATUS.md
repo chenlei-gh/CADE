@@ -39,6 +39,31 @@ python tools/build_caadoc_index.py --repl                             # 交互�
 
 ---
 
+## 运行时 `method_index` 已知假阳性（`build_gate` / `verifier`）
+
+> 与上面 `build_caadoc_index.py`（文档审计）的局限不同，这一节记录的是**运行时 `build_gate`**
+> 在检查生成代码时产生的稳定假阳性。它们不阻断构建（`WARN` 不会中止），但不要当成真实缺陷去改模板。
+>
+> 最后核实：2026-12-04，对 `templates/form_feature/FormFeatureBuild.cpp.tpl` 的渲染结果实测。
+
+| 假阳性 | 触发条件 | 根因（已实测） |
+|--------|----------|----------------|
+| `'CATDynBoolean' has no method 'Run'`<br>`'CATDynBoolean' has no method 'GetResult'` | 任何 A 模式（Form Feature）模块 | 继承链 `CATDynBoolean → CATDynOperator → CATTopOperator → CATCGMOperator → CATCGMVirtual` 上，除首节点外**全部不在 `caadoc_index`**（`has_type` 全为 `False`），`MethodIndex.method_exists` 走不到声明处，于是返回 `False` 而非 `None`（`None` 才会被 `verifier._check_method_calls` 跳过） |
+
+两个方法都真实存在，签名如下（SDK 头文件实测）：
+
+- `CATCGMOperator::Run()` → `virtual int Run();`（`GeometricObjects/PublicInterfaces/CATCGMOperator.h` L71）
+- `CATTopOperator::GetResult()` → `virtual CATBody * GetResult();`（`NewTopologicalObjects/PublicInterfaces/CATTopOperator.h` L102）
+
+且 `knowledge/mecmod/form_feature_build_guide.md`（E2 官方样例，L429-479）本身就写了
+`pOperatorBool->Run(); pResultBody = pOperatorBool->GetResult();`——模板与知识库一致，是索引的缺口，不是代码的错。
+
+**处理结论**：不改模板、不改 verifier 判定逻辑；A 模块固定产生这 2 条 `WARN` 属预期。
+若将来要消除，正确方向是让 `build_caadoc_index.py` 收录非接口类的 C++ 基类（`CATCGMOperator` 等），
+而不是在 verifier 里加白名单。
+
+---
+
 ## 已核实清单（可直接信任使用）
 
 ### capabilities/（13个，**全部已核实**✅）

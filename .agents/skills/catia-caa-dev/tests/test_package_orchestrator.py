@@ -205,10 +205,16 @@ def test_host_create_cmd_sources():
     # A uses the three-argument form, B the two-argument form.
     assert "suHandler.Instanciate(spFeature, piPrtContainer, NULL)" in cpp
     assert "suHandler.Instanciate(spTool, piPrtContainer)" in cpp
-    # Every Instanciate and every mount is guarded.
-    assert cpp.count("CATTry") == 4
-    assert cpp.count("CATCatch(CATError, err)") == 4
-    assert cpp.count("CATEndTry") == 4
+    # Every Instanciate and every mount is guarded: 2 instantiate + 2 mount
+    # = 4, plus 1 more for GetDirectChildren, whose SDK signature returns void
+    # (CATIDescendants.h L97) so CATInternalError is the only failure signal.
+    assert cpp.count("CATTry") == 5
+    assert cpp.count("CATCatch(CATError, err)") == 5
+    assert cpp.count("CATEndTry") == 5
+    # Compile-error regression guard: GetDirectChildren returns void, so
+    # assigning it to an HRESULT fails to compile (error C2440 on R28).
+    assert "rc = pDescendants->GetDirectChildren" not in cpp
+    assert "pDescendants->GetDirectChildren(classId, children);" in cpp
     # Mount APIs are the templates' APIs.
     assert "InsertInProceduralView(spCurrentBody)" in cpp
     assert "pPartDescendants->Append(spTool)" in cpp

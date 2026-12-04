@@ -1,6 +1,6 @@
 # A/B Package 生成器源码级设计
 
-**状态**：设计。B 的不写盘渲染、A/B 内存合并、Host 最小 `CreateCmd` 源码渲染与编译前完整性检查已实施（均为内存渲染，未写盘）；`package` 仍未注册，生成的 package 未编译、未实机。
+**状态**：设计 + 实机编译与 C1 共存已取证（2026-12-04）。B 的不写盘渲染、A/B 内存合并、Host 最小 `CreateCmd` 源码渲染与编译前完整性检查已实施（均为内存渲染，未写盘）；`package` 仍未注册。**一次真实 `mkmk` 构建已通过**：`AuditPkgFw.edu`（A/B/Host 三 Module）在 R28 上产出三个 DLL 与两份 `.CATfct`，Host DLL 导入表不含 A/B 实现库与拓扑库。**C1 共存检查已在运行中的 CATIA 上 PASS**（7/7 观察项一致）。持久化（C2）、修改与隔离删除（C3）、界面选择仍为 `NOT_EVALUATED`；`framework_e5` 仍为 `NOT_EVALUATED`。
 **日期**：2026-12-04
 **前提**：`ab_package_host_file_list.md`、`ab_package_generation_preconditions.md`、`ab_coexistence_evidence_schema.md` 已确认。Host 最小链接探针的编译和 DLL 导入证据已确认。
 **本文件不授权**：创建生成器、修改 `mount_selector.py`、修改两个 developer、修改 A/B 模板、把 `package` 写入 `SUPPORTED_MOUNT_MODES`、编译、启动 CATIA、执行 Git 操作。
@@ -8,6 +8,60 @@
 `capabilities.yaml` 当前登记 31 个能力。其中没有“生成三 Module package”或“编辑已有探针函数”。本设计不新增能力，也不把现有 `create_component` 当作这个生成器。
 
 ## 1. 裁定
+
+### 1.0 首次实机编译结果（2026-12-04，已验证）
+
+用 `compose_package_in_memory("AuditPkg", generate_host=True)` 渲染 27 个文件，写入独立工作区 `D:/Vault/FSWorkspaces`（非 E5 原型、非仓库），`build.py` 一次构建结果：
+
+| 产物 | 结果 |
+|---|---|
+| `AuditPkgAMod.dll` | 43008 B，链接成功 |
+| `AuditPkgBMod.dll` | 27136 B，链接成功 |
+| `AuditPkgHostMod.dll` | 46080 B，链接成功 |
+| `AuditPkgACatalog.CATfct` / `AuditPkgBCatalog.CATfct` | 均生成 |
+| Host DLL 导入表含 `AuditPkgAMod`/`AuditPkgBMod` | 否（隔离成立） |
+| Host DLL 导入表含拓扑库 | 否（隔离成立） |
+
+**构建中发现并修复的真实缺陷**：`PackageCreateCmd.cpp.tpl` 曾写
+`rc = pDescendants->GetDirectChildren(classId, children);`，但 R28 的
+`CATIDescendants::GetDirectChildren` 返回 `void`（`ObjectSpecsLegacy/PublicInterfaces/CATIDescendants.h` L97），
+在 `AuditPkgCreateCmd.cpp(102)` 报 `error C2440: 无法从“void”转换为“HRESULT”`，Host 模块因此无 `.obj`、无法链接。
+已改为 `CATTry` 包住调用，用「未抛异常」作为成功判据（同文件既有风格）。
+静态闸门对此报 `WARN` 而非 `BLOCK`，说明虚构返回类型不在当前 gate 能力范围内。
+
+> 这正好印证了先前的分级：**编译通过 ≠ 实机通过**。三个 DLL 只证明代码可在 R28 上构建，不证明 StartUp 能在同一会话实例化、两类对象能共存、能持久化。
+
+### 1.0b 首次 C1 实机结果（2026-12-04，已验证）
+
+在同一 `AuditPkgFw.edu` 上以 `run.py <workspace> --macro RunC1.CATScript` 在 CNEXT 进程内执行 Host 命令。
+宏执行链完整：`MACRO_BEFORE_NEW` → `PART_CREATED` → `MACRO_AFTER_START`。
+证据文件 `C1_coexist.json`（`session-1796378519`，时间戳与运行一致）：
+
+| 观察项 | expected | observed | 结果 |
+|---|---|---|---|
+| `document_count` | 1 | 1 | 一致 |
+| `partbody_feature_count` | 1 | 1 | 一致 |
+| `part_root_tool_count` | 1 | 1 | 一致 |
+| `feature_in_named_partbody` | true | true | 一致 |
+| `tool_under_part_root` | true | true | 一致 |
+| `tool_inside_partbody` | false | false | 一致 |
+| `feature_at_part_root` | false | false | 一致 |
+
+`status: PASS` 由上述 7 项逐项比对得出，不是汇总字段。
+
+**取证时必须区分的一次失败**：首次运行时把 `AuditPkgFw.edu` 当作 workspace 传入，
+而构建产物在 `D:/Vault/FSWorkspaces/win_b64`（workspace 根级）。
+`run.py:692` 检查的是 `<ws>/<arch>`，因此报 `runtime_view_mounted: false`，
+即“无法确认本工程 DLL 已加载”。那个 PASS 不写入本文件作证据；
+改以 `D:/Vault/FSWorkspaces` 重跑、取得 `runtime_view_present: true` 后，才采信本次结果。
+
+**C1 覆盖范围**：两类对象确实同时存在于同一 CATPart，且各自的父对象正确
+（A 在命名 PartBody 内、B 在 Part 根下）。父子判定用对象身份比较（`spFather == spBody`）。
+
+**C1 不覆盖**：保存/关闭/重开（C2）、修改后读回（C3）、隔离删除（C3）、界面点选。
+`framework_e5` 仍为 `NOT_EVALUATED`——C1 是 `required_for_framework_e5` 的必要项，但不是充分项。
+
+### 1.1 路线
 
 将来只增加一条 `package` 编排路线。现有两条路线保持原样：
 
@@ -382,7 +436,7 @@ Host 没有 Catalog。`validate_catalogs` 收到 Host catalog 必须继续拒绝
 |---|---|---|
 | Prototype E5 | 某个手写原型在 R28 实机通过 | 不由本设计推广 |
 | Generator E5 | 现有单路由生成物在 R28 实机通过 | 不由 package 设计代替 |
-| Framework E5 | package 生成物完成 C1、C2、C3 的 11 项独立证据 | `NOT_EVALUATED` |
+| Framework E5 | package 生成物完成 C1、C2、C3 的 11 项独立证据 | `NOT_EVALUATED`（C1 已 PASS，C2/C3 未跑） |
 
 `evaluate_coexistence` 看到综合 PASS 就给 E5。新 package 测试在评分器改为读取 11 个独立文件之前，不得注册进 `SUITES`。注册时必须同步全部计数；当前不注册。
 
@@ -400,10 +454,12 @@ Host 没有 Catalog。`validate_catalogs` 收到 Host catalog 必须继续拒绝
 | DICO 冲突会拒绝而不是覆盖 | 已证实 | `merge_dico_records` 与其单元测试 |
 | Host 不链接 A/B 或拓扑库即可解析本轮引用的 Dassault 符号 | 已证实 | `HostLinkProbe` 导入表 |
 | Host 可由 Addin、Header、`StartCommand`、命令实例化进入进程 | 已证实 | `HostLoadProbe`；该探针没有创建对象 |
+| 三 Module 联合工程可在 R28 上编译链接 | 已证实 | `AuditPkgFw.edu` 实测产出三个 DLL 与两份 `.CATfct` |
+| Host 生成的 DLL 实际不导入 A/B 实现库与拓扑库 | 已证实 | `AuditPkgHostMod.dll` 导入表零命中 |
+| Host 命令可创建 A、B 并挂载到同一 CATPart | 已证实 | C1 实测：7/7 观察项一致，`status=PASS` |
 | `ObjectSpecsModelerUUID.lib` 是必要依赖 | 待验证 | 静态库留在链接行不等于 `.obj` 被拉入 |
-| Host 不链接 A/B 就能实例化两份 StartUp | 待验证 | 只有 API 和模板调用，没有 package 实机 |
-| 合并 DICO 能让 `QueryInterface` 加载 A、B DLL | 待验证 | 三个 DLL 尚无联合运行证据 |
-| 保存、重开、修改、删除隔离 | 待验证 | 证据格式已设计，命令未实现 |
+| 合并 DICO 能让 `QueryInterface` 加载 A、B DLL | 已证实（间接） | C1 中 A/B 均实例化成功，说明接口定位生效；但未单独隔离验证每条记录 |
+| 保存、重开、修改、删除隔离 | 待验证 | C2/C3 命令未实现，仅 C1 已跑 |
 | 非实体 A 模式 | 未定义 | 不得用实体 Build 结果代替 |
 
 ## 11. 将来的实施顺序

@@ -89,7 +89,10 @@ namespace
     }
 
     // Collects the direct children of spParent. Returns false when the
-    // CATIDescendants interface is unavailable or the call fails.
+    // CATIDescendants interface is unavailable or the call throws.
+    // R28: GetDirectChildren returns void (CATIDescendants.h L97), so success
+    // cannot be read from a return value; CATInternalError is the only
+    // failure signal and the list is the only success evidence.
     bool GetDirectChildren(const CATISpecObject_var& spParent, CATListValCATISpecObject_var& children)
     {
         if (spParent == NULL_var) return false;
@@ -98,11 +101,21 @@ namespace
         HRESULT rc = spParent->QueryInterface(IID_CATIDescendants, (void**)&pDescendants);
         if (FAILED(rc) || !pDescendants) return false;
 
+        bool ok = true;
         CATClassId classId = "CATISpecObject";
-        rc = pDescendants->GetDirectChildren(classId, children);
+        CATTry
+        {
+            pDescendants->GetDirectChildren(classId, children);
+        }
+        CATCatch(CATError, err)
+        {
+            if (err) ::Flush(err);
+            ok = false;
+        }
+        CATEndTry
         pDescendants->Release();
         pDescendants = NULL;
-        return SUCCEEDED(rc);
+        return ok;
     }
 
     // Counts direct children of spParent whose late type equals type.
