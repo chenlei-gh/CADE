@@ -134,7 +134,7 @@ VERIFY_STRINGS = {
     "test_feature_catalog_sync.py": "ALL CATALOG SYNC CHECKS PASSED",
     "test_osm_catalog_compile.py": "ALL OSM CATALOG COMPILE TESTS PASSED",
     "test_form_feature_developer.py": "Form Feature Developer: 8/8 tests passed.",
-    "test_tool_object_developer.py": "Tool Object Developer: 6/6 tests passed.",
+    "test_tool_object_developer.py": "Tool Object Developer: 7/7 tests passed.",
     "test_mount_selector.py": "Mount Selector Facade: 5/5 tests passed.",
     "test_form_feature_verifier.py": "Form Feature Verifier: 7/7 tests passed.",
     "test_mff_kernel_routing.py": "MFF Kernel Routing: 7/7 tests passed.",

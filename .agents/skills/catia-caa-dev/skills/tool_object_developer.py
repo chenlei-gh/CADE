@@ -49,8 +49,7 @@ def _escape_cpp_str(val: Any) -> str:
     return str(val).replace("\\", "\\\\").replace('"', '\\"')
 
 
-def generate_tool_object(
-    workspace_dir: str | Path,
+def render_tool_object_files(
     tool_name: str,
     framework_name: Optional[str] = None,
     module_name: Optional[str] = None,
@@ -58,24 +57,32 @@ def generate_tool_object(
     client_id: Optional[str] = None,
     tool_type: str = "set",
     parameters: Optional[List[Dict[str, Any]]] = None,
-    dry_run: bool = False,
-) -> Dict[str, Any]:
-    """Generates a complete, verified CATIA CAA Part-Root Tool Object (Mode B).
+) -> Dict[str, str]:
+    """Return relative-path content for a tool object. Does not write files.
 
-    Args:
-        workspace_dir: Root workspace directory path.
-        tool_name: Name of the tool object (e.g. CADEToolConfig).
-        framework_name: Optional framework name (default: <tool_name>Fw.edu).
-        module_name: Optional module name (default: <tool_name>Mod.m).
-        catalog_name: Catalog name for OSM/CATfct (default: <tool_name>Catalog).
-        client_id: Client ID for CATOsmSUHandler (default: <tool_name>ClientId).
-        tool_type: "set" (MechanicalSet) or "element" (MechanicalElement).
-        parameters: List of configuration parameter dicts.
-        dry_run: If True, returns generation plan without writing files.
-
-    Returns:
-        Dict with status, generated files list, mount_mode, and interface manifest.
+    The public generator keeps its original write path and return fields.
+    In-memory orchestration uses this entry so it can merge before any write.
     """
+    return _compose_tool_object(
+        tool_name=tool_name,
+        framework_name=framework_name,
+        module_name=module_name,
+        catalog_name=catalog_name,
+        client_id=client_id,
+        tool_type=tool_type,
+        parameters=parameters,
+    )["files"]
+
+
+def _compose_tool_object(
+    tool_name: str,
+    framework_name: Optional[str],
+    module_name: Optional[str],
+    catalog_name: Optional[str],
+    client_id: Optional[str],
+    tool_type: str,
+    parameters: Optional[List[Dict[str, Any]]],
+) -> Dict[str, Any]:
     tool_name = _sanitize_name(tool_name)
     fw_name = _sanitize_framework_name(framework_name) if framework_name else f"{tool_name}Fw.edu"
     mod_name = module_name if module_name else f"{tool_name}Mod.m"
@@ -146,10 +153,43 @@ def generate_tool_object(
         else:
             raise ValueError(f"Unsupported parameter type '{p_type}' for '{p_name}'.")
 
-    str_osm_attrs = "\n".join(osm_attrs)
-    str_init_attrs = "\n".join(init_attrs)
-    mod_pure_name = mod_name[:-2] if mod_name.endswith(".m") else mod_name
+    files = _render_tool_object_files(
+        tool_name=tool_name,
+        fw_name=fw_name,
+        mod_name=mod_name,
+        mod_pure_name=mod_name[:-2] if mod_name.endswith(".m") else mod_name,
+        cat_name=cat_name,
+        cid=cid,
+        base_ref=base_ref,
+        str_osm_attrs="\n".join(osm_attrs),
+        str_init_attrs="\n".join(init_attrs),
+    )
+    return {
+        "files": files,
+        "tool_name": tool_name,
+        "framework_name": fw_name,
+        "module_name": mod_name,
+        "catalog_name": cat_name,
+        "client_id": cid,
+        "tool_type": tool_type,
+        "super_type": super_type,
+        "interfaces": [
+            "CATINavigateObject",
+        ],
+    }
 
+
+def _render_tool_object_files(
+    tool_name: str,
+    fw_name: str,
+    mod_name: str,
+    mod_pure_name: str,
+    cat_name: str,
+    cid: str,
+    base_ref: str,
+    str_osm_attrs: str,
+    str_init_attrs: str,
+) -> Dict[str, str]:
     files_to_generate: Dict[str, str] = {}
 
     # 1. IdentityCard.xml
@@ -201,6 +241,47 @@ def generate_tool_object(
     )
     files_to_generate[f"{fw_name}/{mod_name}/src/{tool_name}CreateCmd.cpp"] = cmd_cpp
 
+    return files_to_generate
+
+
+def generate_tool_object(
+    workspace_dir: str | Path,
+    tool_name: str,
+    framework_name: Optional[str] = None,
+    module_name: Optional[str] = None,
+    catalog_name: Optional[str] = None,
+    client_id: Optional[str] = None,
+    tool_type: str = "set",
+    parameters: Optional[List[Dict[str, Any]]] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Generates a complete, verified CATIA CAA Part-Root Tool Object (Mode B).
+
+    Args:
+        workspace_dir: Root workspace directory path.
+        tool_name: Name of the tool object (e.g. CADEToolConfig).
+        framework_name: Optional framework name (default: <tool_name>Fw.edu).
+        module_name: Optional module name (default: <tool_name>Mod.m).
+        catalog_name: Catalog name for OSM/CATfct (default: <tool_name>Catalog).
+        client_id: Client ID for CATOsmSUHandler (default: <tool_name>ClientId).
+        tool_type: "set" (MechanicalSet) or "element" (MechanicalElement).
+        parameters: List of configuration parameter dicts.
+        dry_run: If True, returns generation plan without writing files.
+
+    Returns:
+        Dict with status, generated files list, mount_mode, and interface manifest.
+    """
+    composed = _compose_tool_object(
+        tool_name=tool_name,
+        framework_name=framework_name,
+        module_name=module_name,
+        catalog_name=catalog_name,
+        client_id=client_id,
+        tool_type=tool_type,
+        parameters=parameters,
+    )
+    files_to_generate = composed["files"]
+
     root_path = Path(workspace_dir)
     generated_paths: List[str] = []
 
@@ -216,15 +297,13 @@ def generate_tool_object(
     return {
         "ok": True,
         "mount_mode": "part",
-        "tool_name": tool_name,
-        "framework_name": fw_name,
-        "module_name": mod_name,
-        "catalog_name": cat_name,
-        "tool_type": tool_type,
-        "super_type": super_type,
-        "interfaces": [
-            "CATINavigateObject",
-        ],
+        "tool_name": composed["tool_name"],
+        "framework_name": composed["framework_name"],
+        "module_name": composed["module_name"],
+        "catalog_name": composed["catalog_name"],
+        "tool_type": composed["tool_type"],
+        "super_type": composed["super_type"],
+        "interfaces": list(composed["interfaces"]),
         "files_generated": generated_paths,
         "files_count": len(generated_paths),
         "dry_run": dry_run,

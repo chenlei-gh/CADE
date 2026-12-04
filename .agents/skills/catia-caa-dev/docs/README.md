@@ -26,6 +26,10 @@ CADE 的架构级约束，定义"什么是权威来源、什么入口必须走�
 - **[UI_GENERATOR_CLARIFICATION_POLICY.md](architecture/UI_GENERATOR_CLARIFICATION_POLICY.md)** - UI Generator 澄清策略（四轴不可安全推断边界、触发条件、Non-Goals）
 - **[ADR-Icon-Provider-Freeze.md](architecture/ADR-Icon-Provider-Freeze.md)** - Icon Provider v4.0：Official-Only（71 Primitive 已删除），CATIA 官方 BMP 运行时引用（本机 B28 `I_*.bmp` 只读、不入库）+ Badge Overlay + 官方兜底图
 - **[ICON_GENERATION_SPEC.md](architecture/ICON_GENERATION_SPEC.md)** - 生成式图标规范（官方 BMP 无法语义匹配时的 Generated Base 管线，v3）
+- **[ab_package_host_file_list.md](architecture/ab_package_host_file_list.md)** - Package Host 文件清单（仅设计；依据为 HostLoadProbe 实测文件）
+- **[ab_coexistence_evidence_schema.md](architecture/ab_coexistence_evidence_schema.md)** - C1/C2/C3 独立证据格式（仅设计；禁止综合 PASS 授予 Framework E5）
+- **[ab_package_generation_preconditions.md](architecture/ab_package_generation_preconditions.md)** - Package 生成前六项约束（仅设计；未接入路由）
+- **[ab_package_generator_design.md](architecture/ab_package_generator_design.md)** - Package 生成器源码级设计（仅设计；不创建生成器、不改路由）
 
 ---
 

@@ -1378,6 +1378,8 @@ python tests/test_master.py --quick
 │   ├── tool_object_developer.py      # Mode B 独立工具对象生成器 (MFF Phase 3)
 │   ├── mount_selector.py             # 双模式模型树挂载门面 (MFF Phase 3)
 │   ├── package_mount_rules.py        # A/B/Host package 纯规则，未接入生成路由
+│   ├── package_host_generator.py     # Host 模块内存渲染（Addin/CreateCmd/NLS）与编译前完整性检查，不写盘
+│   ├── package_orchestrator.py       # A/B 内存合并，可选渲染 Host；不写盘、不注册 package
 │   ├── form_feature_verifier.py      # 实体特征与工具对象运行时验证器 (MFF Phase 4)
 │   ├── meta_model.py                 # Rich Domain Model (8 实体)
 │   ├── analyzer.py                   # 工作区分析器
@@ -1435,6 +1437,7 @@ python tests/test_master.py --quick
 │   ├── feature/
 │   ├── form_feature/                 # Mode A 实体特征模板 (StartUp, Build, BuildShape, Algorithm)
 │   ├── tool_object/                  # Mode B 独立工具模板 (StartUp, Navigate, CreateCmd)
+│   ├── package_host/                 # A/B package 的 Host 模块模板 (Addin, CreateCmd, NLS)
 │   └── ...                           # 另有根级 IInterface.* / Component.*
 │
 ├── catalog/                           # 全局索引

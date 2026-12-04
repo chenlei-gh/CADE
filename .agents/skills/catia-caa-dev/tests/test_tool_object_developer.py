@@ -14,7 +14,7 @@ import tempfile
 SKILL_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL_ROOT / "skills"))
 
-from tool_object_developer import generate_tool_object  # noqa: E402
+from tool_object_developer import generate_tool_object, render_tool_object_files  # noqa: E402
 
 
 total = passed = 0
@@ -150,6 +150,41 @@ def test_cpp_source_part_root_mount_and_rollback():
         assert "InsertInProceduralView" not in cmd_cpp, "Must NOT insert into procedural view"
 
 
+def test_render_tool_object_files_does_not_write():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        before = set(Path(tmpdir).rglob("*"))
+        files = render_tool_object_files(
+            tool_name="CADEMemoryTool",
+            framework_name="PkgFw",
+            module_name="PkgBMod.m",
+            catalog_name="PkgBCatalog",
+            client_id="PkgBClientId",
+            tool_type="element",
+        )
+        after = set(Path(tmpdir).rglob("*"))
+        assert after == before, "render_tool_object_files must not create files"
+        assert len(files) == 8
+        osm_key = "PkgFw.edu/CNext/resources/graphic/PkgBCatalog.osm"
+        assert "MechanicalElement@`MechMod.feat`" in files[osm_key]
+        assert "#backup_startup" not in files[osm_key]
+        assert "CATIBuild" not in files["PkgFw.edu/CNext/code/dictionary/PkgFw.edu.dico"]
+        assert "TopologicalOperators" not in files["PkgFw.edu/PkgBMod.m/Imakefile.mk"]
+
+        dry = generate_tool_object(
+            workspace_dir="/mock/workspace",
+            tool_name="CADEMemoryTool",
+            framework_name="PkgFw",
+            module_name="PkgBMod.m",
+            catalog_name="PkgBCatalog",
+            client_id="PkgBClientId",
+            tool_type="element",
+            dry_run=True,
+        )
+        assert dry["files_count"] == len(files)
+        assert dry["super_type"] == "MechanicalElement@MechMod.feat"
+        assert "files" not in dry
+
+
 def test_invalid_names_and_types():
     try:
         generate_tool_object("/mock", "Invalid-Name")
@@ -172,6 +207,7 @@ def main():
     test("OSM inheritance for set and element types", test_osm_inheritance_set_and_element)
     test("C++ Part-root mount and rollback contracts", test_cpp_source_part_root_mount_and_rollback)
     test("Invalid name and type defense", test_invalid_names_and_types)
+    test("In-memory render writes nothing", test_render_tool_object_files_does_not_write)
 
     print(f"\nTool Object Developer: {passed}/{total} tests passed.")
     return passed == total
