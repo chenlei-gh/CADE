@@ -342,7 +342,7 @@ HRESULT MyUserPadBuild::Build()
         if (SUCCEEDED(rc) && NULL_var == spBodyOnThis)
         {
             CATMfErrUpdate * pErr = new CATMfErrUpdate();
-            pErr->SetDiagnostic(1, CATUnicodeString("The feature has no shape."));
+            pErr->SetDiagnostic(CATUnicodeString("The feature has no shape."));
             CATThrow(pErr);                  // BuildShape 没产出 Topo C
         }
 
@@ -453,7 +453,7 @@ HRESULT MyUserPadBuild::Build()
             else
             {
                 CATMfErrUpdate * pErr = new CATMfErrUpdate();
-                pErr->SetDiagnostic(1, CATUnicodeString("Error during boolean operation."));
+                pErr->SetDiagnostic(CATUnicodeString("Error during boolean operation."));
                 CATThrow(pErr);
             }
         }
@@ -484,7 +484,7 @@ HRESULT MyUserPadBuild::Build()
     CATCatch(CATError, pError)
     {
         CATMfErrUpdate * pErrorToThrow = new CATMfErrUpdate();
-        pErrorToThrow->SetDiagnostic(1, pError->GetNLSMessage());
+        pErrorToThrow->SetDiagnostic(pError->GetNLSMessage());
         ::Flush(pError);
 
         if (NULL != piUpdateErrorOnThis)

@@ -317,40 +317,63 @@ virtual void Reorder(const CATISpecObject_var& iDestination) = 0;    // E1 L67
 
 仅用于**已经在**过程视图中的特征。新特征用 `InsertInProceduralView`；对已存在特征再调 `Insert` 是错误用法。
 
-### 6.4 完整创建命令骨架
+### 6.4 完整创建命令骨架（R28 E5 对齐）
+
+下面这条路径是 `CAADateStampSolidPrototype.edu` 在真实 `CNEXT` 上跑通的取容器方式。它与第 5.3 节一致：先 `CATInit::GetRootContainer("CATIPrtContainer")`，再 `CATIPrtContainer::GetPart()`。
+
+不要用下面两种写法：
+
+- `CATIContainerOfDocument::GetSpecContainer` 取到的是文档规格容器，不是 Part 容器。`Instanciate` 的第二个参数要 Part 容器。
+- `CATIPrtPart_var spPart(pDoc)`。`CATDocument` 不是 `CATIPrtPart`，这个智能指针转换在 R28 上得不到 Part。
 
 ```cpp
-// 在 CATStateCommand 或命令类里
 HRESULT CreateMyUserPadFeature()
 {
-    // 1. 取 Part 容器
     CATFrmEditor * pEditor = CATFrmEditor::GetCurrentEditor();
     if (NULL == pEditor) return E_FAIL;
     CATDocument * pDoc = pEditor->GetDocument();
     if (NULL == pDoc) return E_FAIL;
 
-    CATIContainerOfDocument_var spContOfDoc;
-    if (FAILED(pDoc->QueryInterface(IID_CATIContainerOfDocument, (void**)&spContOfDoc)) || NULL_var == spContOfDoc)
-    {
-        return E_FAIL;
-    }
+    CATInit_var spInit(pDoc);
+    if (NULL_var == spInit) return E_FAIL;
+    CATIPrtContainer_var spPrtCont = spInit->GetRootContainer("CATIPrtContainer");
+    if (NULL_var == spPrtCont) return E_FAIL;
+    CATIPrtPart_var spPart = spPrtCont->GetPart();
+    if (NULL_var == spPart) return E_FAIL;
+    CATIContainer_var spFeatCont = spPrtCont;
 
-    CATIContainer * pSpecCont = NULL;
-    if (FAILED(spContOfDoc->GetSpecContainer(pSpecCont)) || NULL == pSpecCont)
+    CATISpecObject_var spPartBody;
+    CATIPartRequest_var spPartReq(spPart);
+    if (NULL_var != spPartReq)
     {
-        return E_FAIL;
+        CATBaseUnknown_var spMainBU;
+        if (SUCCEEDED(spPartReq->GetMainBody("MfDefault3DView", spMainBU)) && NULL_var != spMainBU)
+            spPartBody = spMainBU;
     }
+    if (NULL_var == spPartBody)
+    {
+        CATIBasicTool_var spMainTool = spPart->GetMainTool();
+        if (NULL_var != spMainTool) spPartBody = spMainTool;
+    }
+    if (NULL_var == spPartBody) return E_FAIL;
 
-    // 2. 实例化 StartUp
-    CATOsmSUHandler suHandler("MyUserPad", "MYAPP", "MyFormFeature.CATfct");
     CATISpecObject_var spUserPad;
-    HRESULT rc = suHandler.Instanciate(spUserPad, pSpecCont, CATUnicodeString("MyUserPad.1"));
-    pSpecCont->Release();                       // GetSpecContainer 返回 AddRef 指针
-    pSpecCont = NULL;
-
+    HRESULT rc = E_FAIL;
+    CATTry
+    {
+        CATOsmSUHandler suHandler("MyUserPad", "MYAPP", "MyFormFeature.CATfct");
+        rc = suHandler.Instanciate(spUserPad, spFeatCont, NULL);
+    }
+    CATCatch(CATError, err)
+    {
+        if (err) ::Flush(err);
+        rc = E_FAIL;
+    }
+    CATEndTry
     if (FAILED(rc) || NULL_var == spUserPad) return E_FAIL;
 
-    // 3. 写参数（属性名必须与 .osm 一致）
+    // 长度参数：.osm 为 specobject 时走 CKE（米），double #in 时才用 SetDouble。
+    // CreateLength 的数值单位是米，调用方若持有毫米必须除以 1000。
     CATISpecAttrAccess_var spAttrAccess(spUserPad);
     if (NULL_var != spAttrAccess)
     {
@@ -363,27 +386,25 @@ HRESULT CreateMyUserPadFeature()
         }
     }
 
-    // 4. 挂进过程视图（显式目标，结果可预测）
-    CATIPrtPart_var spPart(pDoc);
-    CATISpecObject_var spPartBody;
-    if (NULL_var != spPart)
-    {
-        spPartBody = spPart->GetCurrentFeature();     // 或自行定位目标 PartBody
-    }
-
     CATIPrtProceduralView_var spProcView(spUserPad);
     if (NULL_var != spProcView)
     {
-        spProcView->InsertInProceduralView(spPartBody);
+        CATTry { spProcView->InsertInProceduralView(spPartBody); }
+        CATCatch(CATError, err) { if (err) ::Flush(err); }
+        CATEndTry
     }
 
-    // 5. 触发更新
-    CATISpecObject_var spSpecObj(spUserPad);
-    if (NULL_var != spSpecObj)
+    // GetFather() 返回带 AddRef 的裸指针，比较完必须 Release。
+    CATISpecObject * pFather = spUserPad->GetFather();
+    if (NULL != pFather)
     {
-        spSpecObj->Update();
+        CATISpecObject_var spFather(pFather);
+        pFather->Release();
+        pFather = NULL;
     }
 
+    CATISpecObject_var spSpecObj(spUserPad);
+    if (NULL_var != spSpecObj) spSpecObj->Update();
     return S_OK;
 }
 ```
@@ -451,3 +472,4 @@ HRESULT CreateMyUserPadFeature()
 | E1 | `B28/ObjectSpecsLegacy/PublicInterfaces/CATOsmSUHandler.h`、`B28/MecModInterfaces/PublicInterfaces/{CATIPrtProceduralView,CATIPrtPart,CATIPrtContainer}.h`、`D:/Vault/DevTools/CADE/.agents/skills/catia-caa-dev/skills/env.py` L233-235 |
 | E2 | `B28/CAADoc/CAAPartInterfaces.edu/CAAPriBuildUserPadMain.m/src/CAAPriUserPad.cpp` L119-135、`B28/CAADoc/CAAPartInterfaces.edu/CNext/code/dictionary/CAAPartInterfaces.edu.dico` L6-15、`D:/Vault/FSWorkspaces/CAADateStampSolidPrototype.edu/CNext/resources/graphic/CAADateStampSolidProto.osm`、`.../CNext/code/dictionary/caadatestampsolidproto.dico` |
 | E2-实测 | `CATfctEditorAssistant.exe -help` / `-describe-as-osm`（成功）/ `-create-new-catalog`（失败）在 `B28` 上的实际输出（2026-12-03） |
+| E5 | `CAADateStampSolidPrototype.edu` / `CAADateStampSolidProbeCmd.cpp`：`CATInit::GetRootContainer("CATIPrtContainer")` → `GetPart()` → `CATIContainer_var` 传入 `Instanciate`；`InsertInProceduralView` 与 `Instanciate` 包在 `CATTry/CATCatch(CATError)` + `::Flush`；`GetFather()` 返回值先接管再 `Release()`。2026-12-04 `CNEXT` E5 通过。 |

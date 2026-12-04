@@ -15,6 +15,13 @@ Rules:
    - E4: In-process CATIA runtime probe passed
    - E5: Full end-to-end business workflow passed
 3. Unverified items MUST be reported as NOT_EVALUATED / UNVERIFIED. Never inflate.
+4. This module only scores probe JSON. It does not launch CATIA.
+   The probe (templates/form_feature/FormFeatureProbe.cpp.tpl) is an
+   in-process library: no main / CATMain / batchmain. Host it from a CNEXT
+   session started by run.py <workspace> (mkrun -c "CNEXT ..."). Never pass
+   a LOAD MODULE exe to mkrun -c, CATSTART -run, or a hand-written setcatenv
+   chain — mkrun treats that path as a product name and hangs on AFWIN.
+   See knowledge/infrastructure/batch_infrastructure.md.
 """
 
 import json
@@ -389,6 +396,12 @@ def verify_form_feature(
         try:
             content = Path(probe_file).read_text(encoding="utf-8")
             parsed_probe = parse_probe_output(content)
+        except UnicodeDecodeError:
+            try:
+                content = Path(probe_file).read_text(encoding="gbk", errors="replace")
+                parsed_probe = parse_probe_output(content)
+            except Exception as e:
+                Logger("verify_form_feature.log").write(f"Failed to parse probe_file {probe_file}: {e}")
         except Exception as e:
             Logger("verify_form_feature.log").write(f"Failed to parse probe_file {probe_file}: {e}")
 

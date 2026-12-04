@@ -1,9 +1,9 @@
 # ROADMAP: CATIA CAA Mechanical Form Feature 原生实体特征开发与树挂载能力建设路线图
 
-> **文档状态**：工程实现与 CADE 内部全量测试（76 套件）已通过（E1~E3 + 单测验证）；**真实 CATIA R28 (`CNEXT`) 实机运行时闭环验收（E4/E5：T1~T9 / B1~B2 / C1~C3）待执行**
+> **文档状态**：工程实现与 CADE 内部测试已通过；**真实 CATIA R28 (`CNEXT`) E5 闭环已在 `CAADateStampSolidPrototype.edu` 上跑通**（A 类 T1~T9、B 类 B1~B2、共存 C1~C3，`verify_form_feature.py --mode both` 返回 `"ok": true`）
 > **适用范围**：CADE (`catia-caa-dev` Skill) / CATIA V5 R28 (B28)
 > **参考原型**：`D:\Vault\FSWorkspaces\CAADateStampSolidPrototype.edu`
-> **最后更新**：2026-12-03（Kernel 集成闭环与诚实验收边界修订）
+> **最后更新**：2026-12-04（E5 实机验收回写）
 >
 > **双模式定位**：本路线图覆盖两种**互不替代**的原生树挂载能力。
 > **A 类**＝PartBody 内的原生实体特征（Mechanical Form Feature，参与实体历史链）；
@@ -313,11 +313,13 @@ flowchart LR
 |---|---|---|---|
 | C++ Probe 模板生成（`include_probe=true`）与 `form_feature_verifier.py` 评估引擎 | **已实测通过** | 单测 / 静态 | `test_form_feature_verifier.py`（7/7）与 `test_mff_kernel_routing.py`（7/7）验证通过，未传 Probe 时严格返回 `NOT_EVALUATED` |
 | `Kernel(ANALYZE)` 调度 `verify_form_feature` / `verify_tool_object` | **已实测通过** | 单测 / 集成 | 路由、`mount_mode` 判定、`E1~E5` 等级计算与回归保护全部通过 |
-| **A 类实机 T1~T9**（`CNEXT` 进程内 Update / `CATBody` / `ResultIN/OUT` / `Save&Reopen` / 下游 EdgeFillet） | **待实机验证** | **未达 E4/E5** | 尚未在真实 CATIA R28 `CNEXT` 会话中加载编译后的 Probe 并跑通全部 9 项 |
-| **B 类实机 B1~B2**（`CATIDescendants::GetDirectChildren` / 持久化恢复） | **待实机验证** | **未达 E4/E5** | 尚未在真实 CATIA R28 `CNEXT` 会话中实测 |
-| **A/B 共存实机 C1~C3**（同 Part 共存 / 双向恢复 / CRUD） | **待实机验证** | **未达 E4/E5** | 尚未在真实 CATIA R28 `CNEXT` 会话中实测 |
+| **A 类实机 T1~T9**（`CNEXT` 进程内 Update / `CATBody` / `ResultIN/OUT` / `Save&Reopen` / 下游 EdgeFillet） | **E5 实机通过** | **E5** | `CAADateStampSolidPrototype.edu`，`verify_form_feature.py --mode both`：T1~T9 全 PASS。体积 `V0=16000` → `V1=16028.3` → `V2=16282.7` → `V3=16282` |
+| **B 类实机 B1~B2**（`CATIDescendants::GetDirectChildren` / 持久化恢复） | **E5 实机通过** | **E5** | B1：`inPart=1, inPB=0, fatherIsPart=true, noBuild=true`。B2：重开后 `Status=1, Version=1.0.0` |
+| **A/B 共存实机 C1~C3**（同 Part 共存 / 双向恢复 / CRUD） | **E5 实机通过** | **E5** | C1~C3 全 PASS。删除 B 后 `afterB=0, afterA=1, Vfinal=16282` |
 
-> **零替代铁律重申**：上述单元测试通过**不代表** E4/E5 运行时验收通过；在隔离 CATIA R28 原型工作区执行完真实 `mkmk` 编译 + `CNEXT` 实时 Probe 验证前，不得宣称 T1~T9 / B1~B2 / C1~C3 达到 E4/E5。
+> **零替代铁律**：单元测试通过不等于 E4/E5。上表 E5 只覆盖 `CAADateStampSolidPrototype.edu` 这一次实机（2026-12-04，`verify_form_feature.py --mode both` 返回 `"ok": true`）。换工作区、换特征或改 Build 后必须重跑，不能把这次结果挪到别的模块上。
+>
+> **启动契约（已走错一次，禁止再试）**：`FormFeatureProbe` 是进程内库，没有 `main` / `CATMain` / `batchmain`。E4 会话只能由 `run.py <workspace>` 走 `mkrun -c "CNEXT -macro <脚本>"` 拉起，脚本 `CATMain` 调用 `InspectModeAFormFeature` / `InspectModeBToolObject`。`verify_form_feature.py` 只消费探针 JSON。禁止把探针编成 `LOAD MODULE` 后用 `mkrun -c <exe>`、`CATSTART -run` 或手写 `setcatenv` 启动——`mkrun -c` 只验证过 `CNEXT` 与 `CATBatch` 两种载荷，exe 路径会被当成产品名并弹出 AFWIN 挂起（见 `knowledge/infrastructure/batch_infrastructure.md`）。
 
 ---
 

@@ -15,6 +15,11 @@
 - 诊断、修复、重构、生成、回滚
 - 工作区分析、依赖分析、头文件 / 方法 / API 核实
 
+运行时只有 `run.py` 这一条启动链（`tck_init` → `mkinit` → `mkrun -c "CNEXT ..."` 或 `CATBatch`）。
+禁止自造启动脚本，禁止 `CATSTART -run`、`setcatenv`、`mkrun -c <独立 exe>`。
+`FormFeatureProbe` 是进程内库，没有 `main`；E4 必须由 `run.py <workspace> --macro` 在 CNEXT 里调用。
+`mkrun -c` 接 exe 路径会把路径当成产品名并弹出 AFWIN 挂起，见 `knowledge/infrastructure/batch_infrastructure.md`。
+
 ## 2. 受控资产（禁止直接写入）
 
 以下文件禁止用脚本或编辑器**直接写入**（会被 CADE 的 Provenance Guard 判为 `UNTRACKED_EXTERNAL`）：

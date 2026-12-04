@@ -22,6 +22,7 @@
 #include "CATInit.h"
 #include "CATUnicodeString.h"
 #include "CATDialogAgent.h"
+#include "CATError.h"
 
 CATCreateClass({{FEATURE_NAME}}CreateCmd);
 
@@ -113,8 +114,19 @@ CATISpecObject_var {{FEATURE_NAME}}CreateCmd::InstantiateAndMountInPartBody()
   CATUnicodeString startupType("{{FEATURE_NAME}}");
   CATUnicodeString clientId("{{CLIENT_ID}}");
 
-  CATOsmSUHandler suHandler(startupType, clientId, catalogName);
-  rc = suHandler.Instanciate(spFeature, piPrtContainer);
+  // R28 E5: Instanciate throws CATError when the catalog is missing.
+  // The container argument is the Part container (CATIPrtContainer as CATIContainer).
+  CATTry
+  {
+    CATOsmSUHandler suHandler(startupType, clientId, catalogName);
+    rc = suHandler.Instanciate(spFeature, piPrtContainer, NULL);
+  }
+  CATCatch(CATError, err)
+  {
+    if (err) ::Flush(err);
+    rc = E_FAIL;
+  }
+  CATEndTry
   piPrtContainer->Release();
   piPrtContainer = NULL;
   if (FAILED(rc) || spFeature == NULL_var)
@@ -141,7 +153,16 @@ CATISpecObject_var {{FEATURE_NAME}}CreateCmd::InstantiateAndMountInPartBody()
   rc = spFeature->QueryInterface(IID_CATIPrtProceduralView, (void**)&pPrtProcView);
   if (SUCCEEDED(rc) && pPrtProcView)
   {
-    pPrtProcView->InsertInProceduralView(spCurrentBody);
+    // R28 E5: an invalid destination throws CATInternalError.
+    CATTry
+    {
+      pPrtProcView->InsertInProceduralView(spCurrentBody);
+    }
+    CATCatch(CATError, err)
+    {
+      if (err) ::Flush(err);
+    }
+    CATEndTry
     pPrtProcView->Release();
     pPrtProcView = NULL;
   }

@@ -127,7 +127,7 @@ if ( /* 没有有效 Profile */ )
 {
     CATMfErrUpdate *pErrorNotValidProfile = new CATMfErrUpdate();
     CATUnicodeString Diagnostic("No valid profile");
-    pErrorNotValidProfile->SetDiagnostic(1,Diagnostic);
+    pErrorNotValidProfile->SetDiagnostic(Diagnostic);   // 当前签名；见文末签名说明
     CATThrow(pErrorNotValidProfile);
 }
 ```
@@ -191,7 +191,7 @@ else
 {
     CATMfErrUpdate *pErrorBuildShape = new CATMfErrUpdate();
     CATUnicodeString Diagnostic("Error during BuildShape operation");
-    pErrorBuildShape->SetDiagnostic(1,Diagnostic);
+    pErrorBuildShape->SetDiagnostic(Diagnostic);
     CATThrow(pErrorBuildShape);
 }
 ```
@@ -326,7 +326,7 @@ if ( NULL_var == spCATBodyOnThis )
 {
    CATMfErrUpdate *pErrorNoShape = new CATMfErrUpdate();
    CATUnicodeString Diagnostic("The feature has no shape.");
-   pErrorNoShape->SetDiagnostic(1,Diagnostic);
+   pErrorNoShape->SetDiagnostic(Diagnostic);
    CATThrow(pErrorNoShape);
 }
 ```
@@ -474,7 +474,7 @@ if ( SUCCEEDED(rc) && piProcReport)
    {
       CATMfErrUpdate *pErrorNoIntersection = new CATMfErrUpdate();
       CATUnicodeString Diagnostic("Error during boolean operation.");
-      pErrorNoIntersection->SetDiagnostic(1,Diagnostic);
+      pErrorNoIntersection->SetDiagnostic(Diagnostic);
       CATThrow(pErrorNoIntersection);
    }
 }
@@ -526,7 +526,7 @@ CATCatch( CATMfErrUpdate , pUpdateError)
 CATCatch ( CATError , pError)
 {
    CATMfErrUpdate *pErrorToThrow = new CATMfErrUpdate();
-   pErrorToThrow->SetDiagnostic(1,pError->GetNLSMessage());
+   pErrorToThrow->SetDiagnostic(pError->GetNLSMessage());
 
    ::Flush(pError);                     // ← 必须先 Flush 旧的，再挂新的
 
@@ -627,7 +627,7 @@ int IsFirstSolidFeature(CATBaseUnknown * iPFeature)
 - [ ] `CreateProcReport` 与 `StoreProcReport` 的 `BoolOper` 必须**成对一致**：`Build()` 用 `1`，`BuildShape()` 用 `0`
 - [ ] `StoreProcReport` 的 copy 语义必须**成对一致**：`Build()` 用 `Copy`，`BuildShape()` 用 `NoCopy`
 - [ ] `BuildShape()` 的输入键用 `MfKeyExtrudedFrom`（侧面来自草图）；`Build()` 的自己和前序都用 `MfKeyNone`
-- [ ] Topo C 为空、布尔结果为 `NULL` 时，必须 `new CATMfErrUpdate` + `SetDiagnostic(1, msg)` + `CATThrow`
+- [ ] Topo C 为空、布尔结果为 `NULL` 时，必须 `new CATMfErrUpdate` + `SetDiagnostic(msg)` + `CATThrow`
 - [ ] `CATCatch(CATError, ...)` 必须先 `::Flush(pError)`，再 `SetUpdateError(new CATMfErrUpdate)`
 - [ ] `CATCatch(CATMfErrUpdate, ...)` 结尾必须 `CATRethrow`
 - [ ] 每个 catch 分支必须清理：`piProcReport->DeleteProcReport()`、`delete pOperatorBool`、`piGeomFactory->Release()`
@@ -639,3 +639,5 @@ int IsFirstSolidFeature(CATBaseUnknown * iPFeature)
 |---|---|
 | E1 | `B28/MecModInterfaces/PublicInterfaces/{CATIMfProcReport,CATIMechanicalProperties,CATMfBRepDefs,CATIUpdateError,CATIGeometricalElement}.h`、`B28/ObjectSpecsLegacy/PublicInterfaces/CATIBuild.h`、`B28/TopologicalOperators/PublicInterfaces/CATDynBoolean.h`、`B28/GMOperatorsInterfaces/PublicInterfaces/CATDynOperatorDef.h`、`B28/GMModelInterfaces/PublicInterfaces/{CATBody,CATTopObject}.h`、`B28/GeometricObjects/PublicInterfaces/CATGeoFactory.h` |
 | E2 | `B28/CAADoc/CAAPartInterfaces.edu/CAAPriBuildUserPad.m/src/{CAAPriEBuild,CAAPriEBuildShape}.cpp`（全部行号引用）、`B28/CAADoc/Doc/online/CAAMmrTechArticles/CAAMmrBuildIntegrating.htm` |
+| E1-签名 | `B28/MecModInterfaces/PublicInterfaces/CATMfErrUpdate.h` L113：`void SetDiagnostic(const CATUnicodeString& iDiagnosis);`。L118 的 `SetDiagnostic(int, const char*, ...)` 标了 `@deprecated V5R15`。官方示例里的 `SetDiagnostic(1, Diagnostic)` 是旧写法，新代码用单参数。`CAADateStampSolidBuild.cpp`（R28 E5）使用 `SetDiagnostic(CATUnicodeString(...))`。 |
+| E5 | `CAADateStampSolidPrototype.edu`：自定义实体特征的 `GetPolarity()` 返回 `"Add"` / `"Remove"`，`Build()` 用 `polarity == "Remove"` 选 `CATBoolRemoval`，否则 `CATBoolUnion`。头文件 `CATIShapeFeatureProperties.h` L127 允许自定义实体特征返回 `Add`、`EltAdd`、`Remove` 或 `EltRemove`。生成器模板仍用 `EltAdd` / `EltRemove` / `EltIntersect`，与布尔类型一一对应；两边字符串必须和自己的 `Build()` 比较式一致，不能混用。 |

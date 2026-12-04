@@ -1,11 +1,24 @@
 // ==============================================================================
 // {{FEATURE_NAME}}Probe.cpp — Mechanical Form Feature & Tool Object Runtime Probe
 // Target: CATIA V5 R28 (Part Design & ObjectSpecs In-Process Deep Verification)
+//
+// LAUNCH CONTRACT (do not invent another one):
+//   This file is an in-process library. It exposes InspectModeAFormFeature /
+//   InspectModeBToolObject only. It has no main, CATMain, or batchmain.
+//   Do NOT build it as LOAD MODULE and do NOT pass the resulting exe to
+//   mkrun -c, CATSTART -run, or setcatenv. That path is a known failure:
+//   mkrun treats an exe path as a CATIA product name and hangs on an AFWIN
+//   dialog (see knowledge/infrastructure/batch_infrastructure.md).
+//   Host it from a CNEXT session started by run.py <workspace>:
+//     python skills/run.py <workspace> --macro <script.CATScript>
+//   The macro (CATMain) calls these inspectors. verify_form_feature.py only
+//   scores the JSON they emit; it does not launch CATIA.
 // ==============================================================================
 #include <iostream>
 #include <fstream>
 #include <string>
 #include <sstream>
+#include <cmath>
 
 // CATIA MecMod & Spec Interfaces
 #include "CATISpecObject.h"
@@ -17,6 +30,8 @@
 #include "CATIGeometricalElement.h"
 #include "CATIBodyRequest.h"
 #include "CATIPartRequest.h"
+#include "CATIPrtPart.h"
+#include "CATIContainer.h"
 #include "CATIDescendants.h"
 #include "CATINavigateObject.h"
 #include "CATIUpdateError.h"
@@ -26,25 +41,42 @@
 #include "CATDomain.h"
 #include "CATFace.h"
 #include "CATEdge.h"
+#include "CATCell.h"
 #include "CATGeoFactory.h"
 #include "CATLISTV_CATISpecAttribute.h"
 #include "CATLISTV_CATISpecObject.h"
 #include "CATLISTV_CATBaseUnknown.h"
 #include "CATListOfCATCells.h"
+#include "CATMathPoint.h"
+#include "CATDynMassProperties3D.h"
+#include "CATMfBRepDecode.h"
+#include "CATMfBRepDefs.h"
+#include "CATIBRepAccess.h"
+#include "CATIFeaturize.h"
+#include "CATIPrtFactory.h"
+#include "CATPrtEnum.h"
+#include "CATICkeParm.h"
+#include "CATICkeParmFactory.h"
+#include "CATCkeGlobalFunctions.h"
+#include "CATICkeFunctionFactory.h"
+#include "CATIParmPublisher.h"
+#include "LifeCycleObject.h"
+#include "CATError.h"
 
 // Standard JSON escape helper
 static std::string EscapeJsonString(const std::string& input) {
     std::ostringstream ss;
     for (size_t i = 0; i < input.length(); ++i) {
-        char c = input[i];
-        if (c == '"') ss << "\\\"";
-        else if (c == '\\') ss << "\\\\";
-        else if (c == '\b') ss << "\\b";
-        else if (c == '\f') ss << "\\f";
-        else if (c == '\n') ss << "\\n";
-        else if (c == '\r') ss << "\\r";
-        else if (c == '\t') ss << "\\t";
-        else ss << c;
+        unsigned char uc = (unsigned char)input[i];
+        if (uc == '"') ss << "\\\"";
+        else if (uc == '\\') ss << "\\\\";
+        else if (uc == '\b') ss << "\\b";
+        else if (uc == '\f') ss << "\\f";
+        else if (uc == '\n') ss << "\\n";
+        else if (uc == '\r') ss << "\\r";
+        else if (uc == '\t') ss << "\\t";
+        else if (uc < 32) {}
+        else ss << (char)uc;
     }
     return ss.str();
 }
@@ -168,7 +200,14 @@ void InspectModeAFormFeature(CATISpecObject* piFeature, CATISpecObject* piPartBo
 
     // ── T2: PartBody Aggregation Verification ──
     // Rule: Must be aggregated under PartBody, not Part root or other container.
-    CATISpecObject_var spFather = piFeature->GetFather();
+    // R28 E5: GetFather() returns an AddRef'd raw pointer. Take ownership, then Release.
+    CATISpecObject* pFather = piFeature->GetFather();
+    CATISpecObject_var spFather;
+    if (pFather) {
+        spFather = pFather;
+        pFather->Release();
+        pFather = NULL;
+    }
     if (spFather != NULL_var && piPartBody != NULL) {
         CATISpecObject_var spTargetBody = piPartBody;
         if (spFather == spTargetBody) {
@@ -316,7 +355,14 @@ void InspectModeBToolObject(CATISpecObject* piToolObject, CATISpecObject* piPart
     evidence.b1_mounted_in_part_root = foundInPartRoot;
 
     // Rule 2: Anti-fake check: GetFather() non-null is NOT sufficient proof of Part root mount
-    CATISpecObject_var spFather = piToolObject->GetFather();
+    // R28 E5: GetFather() returns an AddRef'd raw pointer. Take ownership, then Release.
+    CATISpecObject* pFather = piToolObject->GetFather();
+    CATISpecObject_var spFather;
+    if (pFather) {
+        spFather = pFather;
+        pFather->Release();
+        pFather = NULL;
+    }
     evidence.b1_isolated_from_partbody = (spFather == spTargetRoot);
 
     // Rule 3: STRICT PROHIBITION: B mode tool objects MUST NOT implement CATIBuild / CATIBuildShape
@@ -335,4 +381,159 @@ void InspectModeBToolObject(CATISpecObject* piToolObject, CATISpecObject* piPart
        << ", isolated from PartBody=" << (evidence.b1_isolated_from_partbody ? "true" : "false")
        << ", no build interfaces=" << (evidence.b1_no_build_interfaces ? "true" : "false");
     evidence.b1_details = ss.str();
+}
+
+/**
+ * R28 E5 helpers. The host command (not this file) owns Save/Close/Open,
+ * so T8/B2/C2 persistence is scored from the reopened document.
+ * These helpers cover the in-process half: volume, parameter rewrite,
+ * downstream fillet, and B-mode delete.
+ */
+
+static double MeasureBodyVolume(CATBody* piBody) {
+    if (!piBody) return -1.0;
+    CATDynMassProperties3D* pMass = CATDynCreateMassProperties3D(piBody);
+    if (!pMass) return -1.0;
+    double vol = pMass->GetVolume();
+    delete pMass;
+    return vol;
+}
+
+static bool SetLengthParamMm(CATISpecObject* piFeat,
+                             CATIContainer* piPrtCont,
+                             CATISpecObject* piPart,
+                             const char* iAttrName,
+                             double iValMm) {
+    if (!piFeat || !iAttrName) return false;
+    CATISpecAttrAccess_var spAcc(piFeat);
+    if (spAcc == NULL_var) return false;
+    CATISpecAttrKey* pKey = spAcc->GetAttrKey(iAttrName);
+    if (!pKey) return false;
+
+    bool ok = false;
+    CATISpecObject* pObj = spAcc->GetSpecObject(pKey);
+    if (pObj) {
+        CATICkeParm_var spParm(pObj);
+        if (spParm != NULL_var) {
+            spParm->Valuate(iValMm / 1000.0);
+            ok = true;
+        }
+        pObj->Release();
+        pObj = NULL;
+    } else if (piPrtCont) {
+        CATICkeParmFactory_var spParmFact(piPrtCont);
+        if (spParmFact != NULL_var) {
+            CATICkeParm_var spParm = spParmFact->CreateLength(CATUnicodeString(iAttrName), iValMm / 1000.0);
+            if (spParm != NULL_var) {
+                CATICkeFunctionFactory_var spFuncFact = CATCkeGlobalFunctions::GetFunctionFactory();
+                if (spFuncFact != NULL_var && piPart) {
+                    CATIParmPublisher_var spPubRoot(piPart);
+                    CATBaseUnknown_var spSetBU = spFuncFact->GetCurrentSet(CATICkeFunctionFactory::Parameter, spPubRoot, 1);
+                    CATIParmPublisher_var spSetPub(spSetBU);
+                    if (spSetPub != NULL_var) spSetPub->Append(CATISpecObject_var(spParm));
+                }
+                if (SUCCEEDED(spAcc->SetSpecObject(pKey, CATISpecObject_var(spParm)))) ok = true;
+            }
+        }
+    }
+    pKey->Release();
+    pKey = NULL;
+    return ok;
+}
+
+// T7: rewrite a length attribute (mm) and confirm Update still produces a body.
+static bool ProbeParamUpdate(CATISpecObject* piFeature,
+                             CATIContainer* piPrtCont,
+                             CATISpecObject* piPart,
+                             const char* iAttrName,
+                             double iNewValMm,
+                             std::string& oDetails) {
+    if (!SetLengthParamMm(piFeature, piPrtCont, piPart, iAttrName, iNewValMm)) {
+        oDetails = "SetLengthParamMm failed";
+        return false;
+    }
+    CATTry { piFeature->Update(); }
+    CATCatch(CATError, err) { if (err) ::Flush(err); }
+    CATEndTry
+    CATIGeometricalElement_var spGeom(piFeature);
+    CATBody_var spBody = (spGeom != NULL_var) ? spGeom->GetBodyResult() : NULL_var;
+    double vol = (spBody != NULL_var) ? MeasureBodyVolume((CATBody*)spBody) : -1.0;
+    std::ostringstream ss;
+    ss << "attr=" << iAttrName << " val_mm=" << iNewValMm << " volume=" << vol;
+    oDetails = ss.str();
+    return vol > 0.0;
+}
+
+// T9: consume a result edge with a native solid fillet. Host compares volumes.
+static bool ProbeDownstreamFillet(CATISpecObject* piFeature,
+                                  CATIContainer* piPrtCont,
+                                  CATISpecObject* piPart,
+                                  double iEdgeZMm,
+                                  std::string& oDetails) {
+    CATIGeometricalElement_var spGeom(piFeature);
+    CATBody_var spBody = (spGeom != NULL_var) ? spGeom->GetBodyResult() : NULL_var;
+    if (spBody == NULL_var || spGeom == NULL_var) {
+        oDetails = "GetBodyResult failed";
+        return false;
+    }
+    CATLISTP(CATCell) edgeCells;
+    spBody->GetAllCells(edgeCells, 1);
+    CATLISTV(CATISpecObject_var) edgeFeatList;
+    for (int i = 1; i <= edgeCells.Size(); ++i) {
+        CATCell* pCell = edgeCells[i];
+        if (!pCell) continue;
+        CATMathPoint pt;
+        pCell->EstimateCenter(pt);
+        if (std::fabs(pt.GetZ() - iEdgeZMm) >= 0.05) continue;
+        CATIBRepAccess_var spBRep = CATBRepDecode(CATCell_var(pCell), spGeom);
+        CATIFeaturize_var spFz(spBRep);
+        if (spFz == NULL_var) continue;
+        CATISpecObject_var spEF = spFz->FeaturizeR(MfPermanentBody | MfLastFeatureSupport | MfRelimitedFeaturization);
+        if (spEF == NULL_var) continue;
+        CATTry { spEF->Update(); }
+        CATCatch(CATError, e) { if (e) ::Flush(e); }
+        CATEndTry
+        edgeFeatList.Append(spEF);
+    }
+    CATIPrtFactory_var spPrtFact(piPrtCont);
+    if (spPrtFact == NULL_var || edgeFeatList.Size() < 1) {
+        oDetails = "no consumable edge or CATIPrtFactory missing";
+        return false;
+    }
+    CATIPrtPart_var spPrtPart(piPart);
+    if (spPrtPart != NULL_var) spPrtPart->SetCurrentFeature(piFeature);
+    CATISpecObject_var spFillet = spPrtFact->CreateSolidFillet(&edgeFeatList, MINIMAL, 0.3);
+    if (spFillet == NULL_var) {
+        oDetails = "CreateSolidFillet returned NULL";
+        return false;
+    }
+    bool updOk = false;
+    CATTry {
+        spFillet->Update();
+        CATIUpdateError_var spUE(spFillet);
+        updOk = !(spUE != NULL_var && spUE->TestExistingUpdateError());
+    }
+    CATCatch(CATError, err) { if (err) ::Flush(err); updOk = false; }
+    CATEndTry
+    std::ostringstream ss;
+    ss << "edges=" << edgeFeatList.Size() << " updOk=" << (updOk ? "true" : "false");
+    oDetails = ss.str();
+    return updOk;
+}
+
+// C3 delete half: detach the tool from Part, then LifeCycleObject::remove.
+static bool ProbeRemoveTool(CATISpecObject* piTool, CATISpecObject* piPart, std::string& oDetails) {
+    if (!piTool || !piPart) {
+        oDetails = "NULL tool or part";
+        return false;
+    }
+    CATIDescendants_var spPartDesc(piPart);
+    if (spPartDesc != NULL_var) spPartDesc->RemoveChild(piTool);
+    LifeCycleObject_var spLC(piTool);
+    if (spLC != NULL_var) spLC->remove(0);
+    CATTry { piPart->Update(); }
+    CATCatch(CATError, err) { if (err) ::Flush(err); }
+    CATEndTry
+    oDetails = "RemoveChild + LifeCycleObject::remove done";
+    return true;
 }

@@ -263,13 +263,19 @@ CATIA 产品/组件名去解析（`mkrun.bat` 先设 `CATICPath`/`CATDictionaryP
 强推断，非官方文档断言；「只有 CNEXT/CATBatch 两种已验证载荷」是对仓库
 全部已验证用法的归纳。
 
-**对策**：
+**对策（禁止，不是待验证）**：
 
 - 凡是拉起 CATIA 相关进程，只走 `run.py` 的封装（`_mkrun_cmd()` 只产
-  `CNEXT ...` 载荷）；封装不覆盖的场景先查本节契约，不手写启动链。
-- standalone exe（`int main` 探针）的正确启动方式当前**未验证**，
-  不要假设 `mkrun -c` 能接它。这类 exe 走 `build.py` 编译没问题，
-  但启动契约是另一回事，未确认前不要盲试。
+  `CNEXT ...` 或 `CATBatch ...` 载荷）。不要手写 `run_*.bat`，不要直接调
+  `mkrunM` / `CATSTART -run` / `setcatenv`。
+- `FormFeatureProbe` 没有 `main` / `CATMain` / `batchmain`。不要把它编成
+  `LOAD MODULE` 再拿 exe 当探针启动器。E4 的宿主是
+  `run.py <workspace> --macro <脚本>`，由脚本 `CATMain` 调用进程内
+  `InspectModeAFormFeature` / `InspectModeBToolObject`。
+- 2026-12-04 在 `CAADateStampSolidProtoMain.exe` 上再次实测，三条旁路都失败：
+  裸跑 exe → `0xC0000142`（DLL 初始化失败）；`CATSTART -run <exe>` →
+  `Product Not found` / 退出码 127；`mkrun -c "<exe> <json>"` → 退出码 0
+  但探针文件不生成（载荷被当成产品名）。管理员权限改变不了这个结果。
 
 ### 环境变量漂移
 

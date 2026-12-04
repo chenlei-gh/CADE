@@ -2109,6 +2109,13 @@ Do not launch CATSTART.exe or CNEXT.exe from the CATIA install directory.
         help="Startup timeout in seconds (default: 300)",
     )
 
+    parser.add_argument(
+        "--macro",
+        type=str,
+        default=None,
+        help="Run a CATScript macro in CATIA (requires workspace for custom DLLs)",
+    )
+
     args = parser.parse_args()
 
     # Check mode
@@ -2123,6 +2130,17 @@ Do not launch CATSTART.exe or CNEXT.exe from the CATIA install directory.
         output_json(
             result, exit_code=0 if result["status"] in ["stopped", "not_running"] else 1
         )
+        return
+
+    # Macro mode
+    if args.macro:
+        result = run_catia_macro(
+            macro_path=args.macro,
+            env_name=args.env,
+            timeout=args.timeout,
+            workspace_path=args.workspace,
+        )
+        output_json(result, exit_code=0 if result.get("status") == "success" else 1)
         return
 
     # Dev mode: build then run

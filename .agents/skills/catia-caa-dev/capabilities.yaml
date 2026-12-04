@@ -304,6 +304,8 @@ capabilities:
     forbidden:
       - 直接运行 CATSTART.exe 或 CNEXT.exe（不挂 Runtime View，自定义 CAA DLL 不加载）
       - 不带 workspace 调用 run.py / start_catia_runtime（裸机启动，status=started 不代表环境已挂载）
+      - 手写 bat / 临时 Python 去调 mkrunM、CATSTART -run 或 setcatenv（绕过 run.py，且会制造一套不可复现的环境）
+      - mkrun -c 接 LOAD MODULE 独立 exe（载荷只允许 CNEXT 与 CATBatch；exe 路径会被当成产品名，AFWIN 挂起）
     note: python binding 仅覆盖启动；停止/宏/状态分别见 run.stop_catia / run.run_catia_macro / run.check_catia_running。验证自定义工具必须带 workspace，返回看 runtime_view_mounted 而不是 status=started
 
   - name: run_caa_batch
@@ -437,4 +439,7 @@ capabilities:
     bindings:
       cli: python tools/verify_form_feature.py
       python: form_feature_verifier.verify_form_feature
-    note: 执行深层运行时验证，逐项输出 T1~T9/B1~B2/C1~C3 判定与 E1~E5 证据等级，执行零替代规则。
+    forbidden:
+      - 把 FormFeatureProbe 编成 LOAD MODULE 后用 mkrun -c / CATSTART -run / setcatenv 直接拉起（探针没有 main/CATMain/batchmain；mkrun 会把 exe 路径当产品名，AFWIN 挂起）
+      - 手写 run_*.bat 或临时 Python 启动链绕过 run.py
+    note: 只评分探针 JSON，不启动 CATIA。实机会话必须由 run.py <workspace> 拉起 CNEXT（mkrun -c "CNEXT -macro <脚本>"），脚本的 CATMain 调用进程内 InspectModeA/B。未拿到探针 JSON 时返回 NOT_EVALUATED，不得声称 E4/E5。
