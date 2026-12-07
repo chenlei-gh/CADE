@@ -255,16 +255,18 @@ element 口径的原因是 R28 实测行为：`CATIDescendants::Append` 对 `Mec
 同一套 11 项、同一驱动、同一正式入口，以下 5 个包全部 `framework_e5=PASS`、`mode=run`、
 `runner_injected=false`、`catia_version=B28`：
 
-| 包 | `tool_type` | `framework_e5` | `C3_path_b` 深度 | 删除隔离 |
-|---|---|---|---|---|
-| `EntryPkg` | `set` | **PASS**（11/11） | 2（Part → B） | delete_b 后 A=1；delete_a 后 B=1 |
-| `SecondPkg` | `set` | **PASS**（11/11） | — | 同上 |
-| `RemovPkg` | `set` | **PASS**（11/11） | — | 同上 |
-| `InterPkg` | `set` | **PASS**（11/11） | — | 同上 |
-| `ElemPkg` | `element` | **PASS**（11/11） | 3（Part → 容器 → B） | delete_b 后 A=1；delete_a 后 B=1 |
+| 包 | `tool_type` | `framework_e5` | `C3_path_a` 深度 | `C3_path_b` 深度 | 删除隔离（delete_b / delete_a） |
+|---|---|---|---|---|---|
+| `EntryPkg` | `set` | **PASS**（11/11） | 3 | 2（Part → B） | A 1→1、B 1→0 / A 1→0、B 1→1 |
+| `SecondPkg` | `set` | **PASS**（11/11） | 3 | 2（Part → B） | A 1→1、B 1→0 / A 1→0、B 1→1 |
+| `RemovPkg` | `set` | **PASS**（11/11） | 3 | 2（Part → B） | A 1→1、B 1→0 / A 1→0、B 1→1 |
+| `InterPkg` | `set` | **PASS**（11/11） | 3 | 2（Part → B） | A 1→1、B 1→0 / A 1→0、B 1→1 |
+| `ElemPkg` | `element` | **PASS**（11/11） | 3 | 3（Part → 容器 → B） | A 1→1、B 1→0 / A 1→0、B 1→1 |
 
-`ElemPkg` 的 `path_b_depth=3` 是 element 容器挂载生效的直接证据；它与 set 包的 2 相比多出的
-一层正是 Host 先建的 `<BTool>Set` 容器。
+上表的深度与删除计数全部取自各包 `<check_id>.json` 的 `observed`，不是从 `status` 反推。
+5 个包的 A 深度均为 3；4 个 set 包的 B 深度均为 2；`ElemPkg` 的 `path_b_depth=3` 是 element
+容器挂载生效的直接证据，它与 set 包相比多出的一层正是 Host 先建的 `<BTool>Set` 容器。
+删除隔离 5 个包完全一致：`delete_b` 后 A 仍为 1，`delete_a` 后 B 仍为 1，两项各用独立副本。
 
 **`tool_type` 的实现方式（2026-12-07）**：Host 模板里的两种口径用标记块区分，而不是 Python 里的
 C++ 字符串常量：
