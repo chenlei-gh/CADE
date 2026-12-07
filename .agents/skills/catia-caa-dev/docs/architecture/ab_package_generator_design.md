@@ -482,7 +482,7 @@ Host 没有 Catalog。`validate_catalogs` 收到 Host catalog 必须继续拒绝
 | Generator E5 | 现有单路由生成物在 R28 实机通过 | 不由 package 设计代替 |
 | Framework E5 | 正式入口生成的 package 完成 C1、C2、C3 的 11 项独立证据 | **成立**（`EntryPkgFw.edu`，R28，11/11 PASS）。这是实机记录的结论，不是汇总评分器给出的 |
 
-`evaluate_coexistence` 的汇总 PASS 已封顶为 E4，且 `framework_e5` 固定 `NOT_EVALUATED`。Framework E5 只能由 `evaluate_framework_e5` 对 11 项独立记录加两个生成标志判定。新 package 测试仍不注册进 `SUITES`：`test_package_mount_rules.py` 写明注册会改变被审计的套件数，注册时必须同步全部计数。当前不注册。
+`evaluate_coexistence` 的汇总 PASS 已封顶为 E4，且 `framework_e5` 固定 `NOT_EVALUATED`。Framework E5 只能由 `evaluate_framework_e5` 对 11 项独立记录加两个生成标志判定。package 相关的 6 个测试已注册进 `SUITES`（`Package Mount Rules` / `Package Orchestrator` / `Package C2 Evidence` / `Package C3 Evidence` / `Package E5 Driver` / `Workshop Application`），注册时已同步全部计数（SUITES 82、quick 81、磁盘 `test_*.py` 83）。
 
 删除 A 与删除 B 使用独立文件副本。这个要求属于后续命令，不属于第一版 `CreateCmd`。
 

@@ -17,36 +17,39 @@ Key architectural boundaries:
 from __future__ import annotations
 
 from pathlib import Path
-import re
+import sys
 from typing import Any, Dict, List, Optional
+
+# Ensure skills/ directory is in sys.path for robust standalone invocation
+_SKILLS_DIR = Path(__file__).resolve().parent
+if str(_SKILLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SKILLS_DIR))
+
+from generator_common import (  # noqa: E402
+    escape_cpp_str,
+    read_template,
+    require_framework_name,
+    require_identifier,
+)
 
 
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates" / "tool_object"
 
 
 def _read_template(template_name: str) -> str:
-    tpl_path = TEMPLATE_DIR / template_name
-    if not tpl_path.is_file():
-        raise FileNotFoundError(f"Tool object template not found: {tpl_path}")
-    return tpl_path.read_text(encoding="utf-8")
+    return read_template(TEMPLATE_DIR, template_name, "Tool object")
 
 
 def _sanitize_name(name: str) -> str:
-    if not name or not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", name):
-        raise ValueError(f"Invalid tool name '{name}': must be valid C++ identifier.")
-    return name
+    return require_identifier(name, "tool name")
 
 
 def _sanitize_framework_name(name: str) -> str:
-    if not name or not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*(\.edu)?$", name):
-        raise ValueError(
-            f"Invalid framework name '{name}': must be valid CAA framework identifier (optional .edu suffix)."
-        )
-    return name if name.endswith(".edu") else f"{name}.edu"
+    return require_framework_name(name)
 
 
 def _escape_cpp_str(val: Any) -> str:
-    return str(val).replace("\\", "\\\\").replace('"', '\\"')
+    return escape_cpp_str(val)
 
 
 def render_tool_object_files(

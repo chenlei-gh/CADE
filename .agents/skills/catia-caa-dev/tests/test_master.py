@@ -121,6 +121,16 @@ SUITES = {
     "Runtime Feedback": "test_runtime_feedback.py",
     "Runtime Verification": "test_runtime_verification.py",
     "Usecase Snippet": "test_usecase_snippet.py",
+    # ── A/B package: mount rules, orchestration, and the C2/C3/E5 evidence
+    #    chain. These were deliberately unregistered while the package route
+    #    was still being built; the route is now registered, so the guards
+    #    that protect it belong on the master chain.
+    "Package Mount Rules": "test_package_mount_rules.py",
+    "Package Orchestrator": "test_package_orchestrator.py",
+    "Package C2 Evidence": "test_package_c2_evidence.py",
+    "Package C3 Evidence": "test_package_c3_evidence.py",
+    "Package E5 Driver": "test_package_e5_driver.py",
+    "Workshop Application": "test_workshop_application.py",
     }
 
 SKIP_SLOW = {"Int-1 Build & Run"}  # Skips CATIA start/stop in quick mode
@@ -187,6 +197,12 @@ VERIFY_STRINGS = {
     "test_runtime_layered_verification.py": "ALL PASS",
     "test_om_activation_driver.py": "ALL PASS",
     "test_runtime_view_architecture_and_rollback.py": "ALL PASS",
+    "test_package_mount_rules.py": "Package Mount Rules: 15/15 tests passed.",
+    "test_package_orchestrator.py": "Package orchestrator: 8/8 tests passed.",
+    "test_package_c2_evidence.py": "C2 evidence: 15/15 tests passed.",
+    "test_package_c3_evidence.py": "C3 evidence: 20/20 tests passed.",
+    "test_package_e5_driver.py": "E5 driver: 15/15 tests passed.",
+    "test_workshop_application.py": "Workshop Application Tests Complete: 62/62 passed.",
     }
 
 

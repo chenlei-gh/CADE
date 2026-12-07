@@ -1,8 +1,8 @@
 # Test Index
 
-套件数以 `test_master.py` 的 `SUITES` 为准（当前 **76** 个注册套件；`--quick` 跳过 `SKIP_SLOW = {Int-1 Build & Run}`，执行 75 套）。
+套件数以 `test_master.py` 的 `SUITES` 为准（当前 **82** 个注册套件；`--quick` 跳过 `SKIP_SLOW = {Int-1 Build & Run}`，执行 81 套）。
 
-磁盘上另有 `test_*.py` 文件（当前 79 个，含本 runner）。**不要用文件个数覆盖套件数。** 未注册进 `SUITES` 的文件不算 master 套件。
+磁盘上另有 `test_*.py` 文件（当前 83 个，含本 runner）。**不要用文件个数覆盖套件数。** 未注册进 `SUITES` 的文件不算 master 套件。
 
 知识资产计数会漂移；以知识目录与 Catalog 为准，不要用本节数字结案。
 
@@ -132,7 +132,6 @@
 | 文件 | 说明 |
 |------|------|
 | `test_master.py` | runner 本身 |
-| `test_package_orchestrator.py` | A/B 内存合并与可选 Host 渲染（7 项），未注册 `package` 路由，不代表实机证据 |
 
 
 ---

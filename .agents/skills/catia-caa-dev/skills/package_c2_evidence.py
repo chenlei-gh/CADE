@@ -28,9 +28,21 @@ Rules (see ``docs/architecture/ab_coexistence_evidence_schema.md`` section 6):
 from __future__ import annotations
 
 import json
-import re
+import sys
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, List, Optional
+
+# Ensure skills/ directory is in sys.path for robust standalone invocation
+_SKILLS_DIR = Path(__file__).resolve().parent
+if str(_SKILLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SKILLS_DIR))
+
+from package_trace_common import (  # noqa: E402
+    event_names as _event_names,
+    first_arg as _first_arg,
+    normalise_path as _normalise_path,
+    parse_trace,
+)
 
 TRACE_FILE = "c2_macro_trace.txt"
 OBSERVE_FILE = "C2_observe.json"
@@ -75,41 +87,6 @@ _C1_EXPECTED = {
     "document_count": 1,
     **_EXPECTED,
 }
-
-_TRACE_LINE = re.compile(r"^STAGE=([A-Z0-9_]+)(?:\s+(.*))?$")
-
-
-def parse_trace(text: str) -> List[Dict[str, str]]:
-    """Return ordered ``{"event": ..., "arg": ...}`` entries from a trace."""
-    events: List[Dict[str, str]] = []
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        match = _TRACE_LINE.match(line)
-        if match is None:
-            continue
-        events.append({"event": match.group(1), "arg": (match.group(2) or "").strip()})
-    return events
-
-
-def _event_names(events: Iterable[Dict[str, str]]) -> List[str]:
-    return [entry["event"] for entry in events]
-
-
-def _first_arg(events: Iterable[Dict[str, str]], name: str) -> Optional[str]:
-    for entry in events:
-        if entry["event"] == name:
-            return entry.get("arg") or None
-    return None
-
-
-def _normalise_path(value: Optional[str]) -> str:
-    if not value:
-        return ""
-    text = value.strip().strip('"').replace("/", "\\")
-    return text.lower()
-
 
 def evaluate_c1(evidence_dir: str) -> Dict[str, Any]:
     """Re-judge ``C1_coexist.json`` from its ``observed`` fields.

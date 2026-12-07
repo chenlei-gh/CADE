@@ -1376,11 +1376,13 @@ python tests/test_master.py --quick
 │   ├── generator.py                  # 代码生成器
 │   ├── form_feature_developer.py     # Mode A 实体特征生成器 (MFF Phase 3)
 │   ├── tool_object_developer.py      # Mode B 独立工具对象生成器 (MFF Phase 3)
+│   ├── generator_common.py           # 三个生成器共用的模板读取 / C++ 标识符校验 / 字符串字面量转义（错误文案由调用方传入）
 │   ├── mount_selector.py             # 统一挂载门面：partbody / part / package 三条显式路由
 │   ├── package_mount_rules.py        # A/B/Host package 纯规则（catalog 校验等）
 │   ├── package_host_generator.py     # Host 模块渲染（Addin/Create/Observe/Inspect/Modify/Delete/E evidence/NLS）与编译前完整性检查；tool_type=set|element 用模板内标记块区分
 │   ├── package_orchestrator.py       # A/B 内存合并，可选渲染 Host；不写盘
 │   ├── package_writer.py             # package 唯一写盘入口；拒绝写出 workspace 之外
+│   ├── package_trace_common.py       # C2/C3 共用的 trace 解析与路径规范化（parse_trace / event_names / first_arg / normalise_path）
 │   ├── package_c2_evidence.py        # C2 判定器（trace + observation → PASS/FAIL/NOT_EVALUATED）
 │   ├── package_c2_driver.py          # C2 两阶段驱动（两次独立 run.py --macro）
 │   ├── package_c3_evidence.py        # C3 判定器（输入 trace + record，输出八项独立 verdict）
@@ -1423,6 +1425,7 @@ python tests/test_master.py --quick
 │   ├── maintenance_context.py        # 维护任务轻量上下文与构建证据持久化（P3-A）
 │   ├── provenance_guard.py           # 变更来源审计（Provenance Guard；未登记变更入账阻断）
 │   ├── workshop_application.py       # 开始菜单应用工作区生成器（Workshop Application, Schema 2.0, CATIWorkshop/CATIWorkbench）
+│   ├── workshop_codegen.py           # Workshop 应用的 C++/资源文件体渲染（纯函数，返回 file_creations + guids，不写盘）
 │   ├── repair.py                     # Repair Loop (v3.0)
 │   ├── token_optimizer.py            # AI Token 优化器
 │   ├── docgen.py                     # 文档生成器

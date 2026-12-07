@@ -11,8 +11,16 @@ workspace, compiles, or registers ``mount_mode="package"``.
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
+
+# Ensure skills/ directory is in sys.path for robust standalone invocation
+_SKILLS_DIR = Path(__file__).resolve().parent
+if str(_SKILLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SKILLS_DIR))
+
+from generator_common import escape_cpp_str, read_template  # noqa: E402
 
 TEMPLATE_DIR = Path(__file__).resolve().parent.parent / "templates" / "package_host"
 
@@ -72,10 +80,7 @@ _LINK_TOKEN = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*$")
 
 
 def _read_template(template_name: str) -> str:
-    tpl_path = TEMPLATE_DIR / template_name
-    if not tpl_path.is_file():
-        raise FileNotFoundError(f"Package Host template not found: {tpl_path}")
-    return tpl_path.read_text(encoding="utf-8")
+    return read_template(TEMPLATE_DIR, template_name, "Package Host")
 
 
 # ---------------------------------------------------------------------------
@@ -148,7 +153,7 @@ def _apply_mode_blocks(text: str, tool_type: str) -> str:
 
 
 def _escape_cpp_str(val: Any) -> str:
-    return str(val).replace("\\", "\\\\").replace('"', '\\"')
+    return escape_cpp_str(val)
 
 
 def _require_identifier(value: str, label: str) -> str:

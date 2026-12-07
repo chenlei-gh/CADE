@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Direct tests for package mount rules.
 
-This file is intentionally not registered in test_master.SUITES.
-Registering it would change the audited suite count.
+Registered in test_master.SUITES as "Package Mount Rules" now that the
+`package` mount route is a supported generator entry.
 """
 
 from pathlib import Path
