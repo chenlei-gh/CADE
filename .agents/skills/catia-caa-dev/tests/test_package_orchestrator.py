@@ -188,9 +188,66 @@ def test_generated_host_package():
 
         # Only the keys the Host actually uses.
         nls = files["PkgFw.edu/CNext/resources/msgcatalog/PkgFw.edu.CATNls"]
-        assert len([l for l in nls.splitlines() if l.strip()]) == 7
+        assert len([l for l in nls.splitlines() if l.strip()]) == 19
         assert "PkgFw.edu.PkgHostAddin.Title" in nls
         assert "PkgCreateCmdHdr.Title" in nls
+        assert "PkgObserveCmdHdr.Title" in nls
+
+
+def test_observer_command_is_read_only():
+    """The C2 observer must read the tree and never change the document."""
+    result = compose_package_in_memory("Pkg", generate_host=True)
+    files = result["files"]
+    cpp = files["PkgFw.edu/PkgHostMod.m/src/PkgObserveCmd.cpp"]
+    header = files["PkgFw.edu/PkgHostMod.m/LocalInterfaces/PkgObserveCmd.h"]
+    evidence_h = files["PkgFw.edu/PkgHostMod.m/LocalInterfaces/PkgEvidence.h"]
+
+    assert "public CATStateCommand" in header
+    assert "RequestDelayedDestruction()" in cpp
+
+    # Nothing that could create, mount, persist, or destroy an object.
+    for forbidden in (
+        "Instanciate", "InsertInProceduralView", "->Append(", "->remove()",
+        "Save(", "SaveAs", "CATDocumentServices", "->Update()",
+    ):
+        assert forbidden not in cpp, forbidden
+
+    # Counts come from the tree, and the document path is read, not written.
+    assert "GetDirectChildren" in cpp and "CountDirectChildrenByType" in cpp
+    assert "pDoc->StorageName()" in cpp
+    assert "FatherIs(child, spBody)" in cpp
+    assert "FatherIs(child, spPart)" in cpp
+    # The void-returning SDK call is centralised in the shared header.
+    assert "GetDirectChildren(classId, children);" in evidence_h
+    assert "rc = pDescendants->GetDirectChildren" not in evidence_h
+
+    # The observer never writes a verdict: the macro decides which C2 check
+    # the observation belongs to.
+    unescaped = cpp.replace('\\"', '"')
+    assert '"status\": \"%s\"' in unescaped or '"status"' in unescaped
+    assert '"OBSERVED"' in unescaped
+    assert '"NOT_EVALUATED"' in unescaped
+    assert '"PASS"' not in unescaped
+    assert '"FAIL"' not in unescaped
+    assert '"check_id\": \"C2_observe\"' in unescaped
+    for key in (
+        "partbody_feature_count", "part_root_tool_count",
+        "feature_in_named_partbody", "tool_under_part_root",
+        "tool_inside_partbody", "feature_at_part_root",
+    ):
+        assert f'"{key}"' in unescaped, key
+
+    # Shared helpers own the R28 void-return workaround and the AddRef rule.
+    assert "CATTry" in evidence_h and "CATEndTry" in evidence_h
+    assert "GetFather()" in evidence_h
+    assert "pFather->Release();" in evidence_h
+
+    # Two distinct StartCommand strings, one per evidence phase.
+    assert result["start_command"] == 'StartCommand "PkgHostMod.PkgCreateCmd"'
+    assert result["observe_start_command"] == 'StartCommand "PkgHostMod.PkgObserveCmd"'
+    assert result["integrity"]["checks"]["host_observer_read_only"] == "PASS"
+    # A command header is not a dictionary record.
+    assert result["dico_record_count"] == 5
 
 
 def test_host_create_cmd_sources():
@@ -311,18 +368,31 @@ def test_integrity_rejects_bad_registration_and_routes():
     except ValueError as exc:
         assert "4 records" in str(exc)
 
-    # package leaked into the public routes.
-    try:
-        check_host_integrity(
-            dict(base["files"]), host,
-            a_module="PkgAMod.m", b_module="PkgBMod.m", dico_record_count=5,
-            supported_mount_modes=["partbody", "part", "package"],
-        )
-        raise AssertionError("integrity must reject a registered package route")
-    except ValueError as exc:
-        assert "SUPPORTED_MOUNT_MODES" in str(exc)
+    # Dropping a legacy route, reordering, or adding an unknown mode fails.
+    for bad in (
+        ["part", "partbody", "package"],
+        ["partbody", "package"],
+        ["partbody", "part", "package", "other"],
+    ):
+        try:
+            check_host_integrity(
+                dict(base["files"]), host,
+                a_module="PkgAMod.m", b_module="PkgBMod.m", dico_record_count=5,
+                supported_mount_modes=bad,
+            )
+            raise AssertionError(f"integrity must reject routes {bad}")
+        except ValueError as exc:
+            assert "SUPPORTED_MOUNT_MODES" in str(exc)
 
-    # The real routes pass.
+    # Legacy routes, with package appended, pass.
+    registered = check_host_integrity(
+        dict(base["files"]), host,
+        a_module="PkgAMod.m", b_module="PkgBMod.m", dico_record_count=5,
+        supported_mount_modes=["partbody", "part", "package"],
+    )
+    assert registered["checks"]["legacy_routes"] == "PASS"
+
+    # The original two-route list still passes.
     ok = check_host_integrity(
         dict(base["files"]), host,
         a_module="PkgAMod.m", b_module="PkgBMod.m", dico_record_count=5,
@@ -332,12 +402,15 @@ def test_integrity_rejects_bad_registration_and_routes():
 
 
 def test_routes_and_ownership_rules_unchanged():
-    try:
-        generate_custom_tool("/mock", "Pkg", "package")
-        raise AssertionError("package must stay unregistered")
-    except ValueError as exc:
-        assert "package" in str(exc)
-    assert SUPPORTED_MOUNT_MODES == ("partbody", "part")
+    registered = generate_custom_tool("/mock", "Pkg", "package", dry_run=True)
+    assert registered["mount_mode"] == "package"
+    assert registered["mount_mode_registered"] is True
+    assert registered["framework_e5"] == "NOT_EVALUATED"
+    assert registered["proves_runtime"] is False
+    assert SUPPORTED_MOUNT_MODES == ("partbody", "part", "package")
+    # The in-memory composer is not the registered entry.
+    unregistered = compose_package_in_memory("Pkg", generate_host=True)
+    assert unregistered["mount_mode_registered"] is False
 
     try:
         compose_package_in_memory(
@@ -363,6 +436,7 @@ def main():
         test_caller_supplied_host_unchanged,
         test_generated_host_package,
         test_host_create_cmd_sources,
+        test_observer_command_is_read_only,
         test_client_id_recovery_from_merged_sources,
         test_integrity_rejects_polluted_host_link,
         test_integrity_rejects_bad_registration_and_routes,

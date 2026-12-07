@@ -21,7 +21,11 @@ from utils import ensure_utf8_stdio  # noqa: E402
 ensure_utf8_stdio()
 
 from kernel import Kernel, KernelMode  # noqa: E402
-from form_feature_verifier import evaluate_coexistence  # noqa: E402
+from form_feature_verifier import (  # noqa: E402
+    FRAMEWORK_E5_CHECKS,
+    evaluate_coexistence,
+    evaluate_framework_e5,
+)
 
 
 total = passed = 0
@@ -117,6 +121,26 @@ def test_develop_custom_tool_clarification_and_explicit_modes():
         assert r_b["mount_mode"] == "part"
         assert "CATINavigateObject" in r_b.get("interfaces", [])
         assert "CATIBuild" not in r_b.get("interfaces", [])
+
+        # mount_mode=package contains the characters mount_mode=part. The
+        # explicit token must win, and the package must not be guessed.
+        r_pkg = k.execute(
+            KernelMode.DEVELOP,
+            "develop custom tool EntryPkg with mount_mode=package",
+            preview=True,
+        )
+        assert r_pkg["status"] == "preview", f"Unexpected status: {r_pkg}"
+        assert r_pkg["mount_mode"] == "package"
+        assert r_pkg["framework_name"] == "EntryPkgFw.edu"
+        assert r_pkg.get("framework_e5") == "NOT_EVALUATED"
+        assert r_pkg.get("proves_runtime") is False
+
+        r_probe = k.execute(
+            KernelMode.DEVELOP,
+            "develop custom tool EntryPkg with mount_mode=package include_probe=true",
+            preview=True,
+        )
+        assert r_probe["status"] == "error", f"package probe must be rejected: {r_probe}"
 
 
 def test_preview_vs_apply_and_probe_generation():
@@ -257,7 +281,7 @@ def test_evaluate_coexistence_evidence_levels():
     assert r_fail["overall_status"] == "FAIL"
     assert r_fail["max_evidence_level"] == "E4"
 
-    # 3. All pass -> E5
+    # 3. Summary PASS is capped at E4 and cannot grant Framework E5.
     r_pass = evaluate_coexistence({
         "coexistence": {
             "C1_coexist": {"status": "PASS", "details": "ok"},
@@ -266,7 +290,57 @@ def test_evaluate_coexistence_evidence_levels():
         }
     })
     assert r_pass["overall_status"] == "PASS"
-    assert r_pass["max_evidence_level"] == "E5"
+    assert r_pass["max_evidence_level"] == "E4"
+    assert r_pass["framework_e5"] == "NOT_EVALUATED"
+    assert r_none["framework_e5"] == "NOT_EVALUATED"
+    assert r_fail["framework_e5"] == "NOT_EVALUATED"
+
+
+def _eleven_pass_records():
+    return {check_id: {"check_id": check_id, "status": "PASS"} for check_id in FRAMEWORK_E5_CHECKS}
+
+
+def test_evaluate_framework_e5_requires_eleven_registered_records():
+    # All eleven independent records, produced by the registered entry.
+    granted = evaluate_framework_e5(
+        _eleven_pass_records(),
+        generated_by_cade=True,
+        mount_mode_registered=True,
+    )
+    assert granted["framework_e5"] == "PASS"
+    assert granted["proves_runtime"] is False
+    assert list(granted["required_checks"]) == list(FRAMEWORK_E5_CHECKS)
+
+    # A missing record is not a failure and is not a grant.
+    incomplete = _eleven_pass_records()
+    del incomplete["C3_delete_a"]
+    missing = evaluate_framework_e5(
+        incomplete,
+        generated_by_cade=True,
+        mount_mode_registered=True,
+    )
+    assert missing["framework_e5"] == "NOT_EVALUATED"
+    assert "C3_delete_a" in missing["reasons"][0]
+
+    # One record that ran and failed blocks the grant.
+    broken = _eleven_pass_records()
+    broken["C3_delete_b"] = {"check_id": "C3_delete_b", "status": "FAIL"}
+    failed = evaluate_framework_e5(
+        broken,
+        generated_by_cade=True,
+        mount_mode_registered=True,
+    )
+    assert failed["framework_e5"] == "FAIL"
+    assert "C3_delete_b" in failed["reasons"][0]
+
+    # Eleven PASS records from a direct write are not a registered entry.
+    unregistered = evaluate_framework_e5(
+        _eleven_pass_records(),
+        generated_by_cade=True,
+        mount_mode_registered=False,
+    )
+    assert unregistered["framework_e5"] == "NOT_EVALUATED"
+    assert unregistered["proves_runtime"] is False
 
 
 def main():
@@ -277,7 +351,8 @@ def main():
     test("Preview vs apply & include_probe generation", test_preview_vs_apply_and_probe_generation)
     test("Analyze verify form feature & tool object routing", test_analyze_verify_form_feature_routing)
     test("Regression protections (CreateFeature/Native/Diag/Build)", test_regression_protections)
-    test("evaluate_coexistence max_evidence_level NONE/E4/E5", test_evaluate_coexistence_evidence_levels)
+    test("evaluate_coexistence max_evidence_level NONE/E4 cap", test_evaluate_coexistence_evidence_levels)
+    test("evaluate_framework_e5 eleven records and entry flags", test_evaluate_framework_e5_requires_eleven_registered_records)
 
     print(f"\nMFF Kernel Routing: {passed}/{total} tests passed.")
     return passed == total

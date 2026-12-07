@@ -2793,6 +2793,16 @@ class Kernel:
                 result["framework_name"] = gen_res.get("framework_name")
                 result["module_name"] = gen_res.get("module_name")
                 result["catalog_name"] = gen_res.get("catalog_name")
+                # Package certification flags travel with the generator result.
+                # Absence means the older A/B routes, which do not emit them.
+                for flag in (
+                    "generated_by_cade",
+                    "mount_mode_registered",
+                    "framework_e5",
+                    "proves_runtime",
+                ):
+                    if flag in gen_res:
+                        result[flag] = gen_res[flag]
             elif "Feature" in intent_type:
                 result = create_feature(ctx, name=name, module=module, framework=framework)
             elif "Extension" in intent_type:

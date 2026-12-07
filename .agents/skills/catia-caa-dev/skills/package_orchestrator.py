@@ -137,6 +137,9 @@ def compose_package_in_memory(
             b_startup=catalogs["catalogs"]["B"]["startup"],
             b_catalog=b_catalog,
             b_client_id=b_client,
+            # B's mount shape decides which Host regions render. Without this
+            # the Host would keep looking for B at the Part root.
+            tool_type=tool_type,
         )
         host_card_text = host["identity_card_text"]
         host_dico_text = render_dico([host["dico_record"]])
@@ -248,6 +251,13 @@ def compose_package_in_memory(
         },
         "framework_e5": "NOT_EVALUATED",
         "start_command": host.get("start_command") if generate_host else None,
+        # The MechanicalSet B hangs under when tool_type="element"; empty for
+        # "set", where B mounts at the Part root and needs no container.
+        "b_container_startup": host.get("b_container_startup", "") if generate_host else "",
+        "observe_start_command": host.get("observe_start_command") if generate_host else None,
+        "inspect_start_command": host.get("inspect_start_command") if generate_host else None,
+        "modify_start_command": host.get("modify_start_command") if generate_host else None,
+        "delete_start_command": host.get("delete_start_command") if generate_host else None,
         "nls_zh_gbk_required": bool(generate_host),
         "missing": missing,
     }

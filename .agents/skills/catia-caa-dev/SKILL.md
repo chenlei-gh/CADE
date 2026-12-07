@@ -1376,10 +1376,16 @@ python tests/test_master.py --quick
 │   ├── generator.py                  # 代码生成器
 │   ├── form_feature_developer.py     # Mode A 实体特征生成器 (MFF Phase 3)
 │   ├── tool_object_developer.py      # Mode B 独立工具对象生成器 (MFF Phase 3)
-│   ├── mount_selector.py             # 双模式模型树挂载门面 (MFF Phase 3)
-│   ├── package_mount_rules.py        # A/B/Host package 纯规则，未接入生成路由
-│   ├── package_host_generator.py     # Host 模块内存渲染（Addin/CreateCmd/NLS）与编译前完整性检查，不写盘
-│   ├── package_orchestrator.py       # A/B 内存合并，可选渲染 Host；不写盘、不注册 package
+│   ├── mount_selector.py             # 统一挂载门面：partbody / part / package 三条显式路由
+│   ├── package_mount_rules.py        # A/B/Host package 纯规则（catalog 校验等）
+│   ├── package_host_generator.py     # Host 模块渲染（Addin/Create/Observe/Inspect/Modify/Delete/E evidence/NLS）与编译前完整性检查；tool_type=set|element 用模板内标记块区分
+│   ├── package_orchestrator.py       # A/B 内存合并，可选渲染 Host；不写盘
+│   ├── package_writer.py             # package 唯一写盘入口；拒绝写出 workspace 之外
+│   ├── package_c2_evidence.py        # C2 判定器（trace + observation → PASS/FAIL/NOT_EVALUATED）
+│   ├── package_c2_driver.py          # C2 两阶段驱动（两次独立 run.py --macro）
+│   ├── package_c3_evidence.py        # C3 判定器（输入 trace + record，输出八项独立 verdict）
+│   ├── package_c3_driver.py          # C3 六阶段驱动（每阶段一次独立 run.py --macro）
+│   ├── package_e5_driver.py          # Framework E5 总驱动：跑 C2/C3，写 11 份记录 + manifest，从生成记录读标志后评分
 │   ├── form_feature_verifier.py      # 实体特征与工具对象运行时验证器 (MFF Phase 4)
 │   ├── meta_model.py                 # Rich Domain Model (8 实体)
 │   ├── analyzer.py                   # 工作区分析器

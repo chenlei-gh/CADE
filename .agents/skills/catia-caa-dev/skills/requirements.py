@@ -257,8 +257,7 @@ class RequirementsClarifier:
         # CATImplementClass need a component that really exists.
         self._resolve_late_type(typed_req, request)
 
-        # Dual-mode custom tool requires explicit mount_mode ('partbody' or 'part').
-        # Never silently guess mount_mode (Roadmap 7.6).
+        # Custom tool requires an explicit mount_mode. Never silently guess.
         explicit_mount_mode = self._extract_mount_mode(request_lower)
         if typed_req.recommended_intent_type == "DevelopCustomTool":
             if explicit_mount_mode:
@@ -268,10 +267,11 @@ class RequirementsClarifier:
                     id="mount_mode",
                     question=(
                         "自定义工具必须显式指定模型树挂载模式（禁止静默猜测）："
-                        "请选择 'partbody'（Mode A：PartBody 内部实体特征）或 "
-                        "'part'（Mode B：Part 根节点独立工具对象）。"
+                        "请选择 'partbody'（Mode A：PartBody 内部实体特征）、"
+                        "'part'（Mode B：Part 根节点独立工具对象）或 "
+                        "'package'（同一 Framework 内的 A/B/Host 包）。"
                     ),
-                    options=["partbody", "part"],
+                    options=["partbody", "part", "package"],
                     default="",
                 ))
                 return ClarificationResult(
@@ -775,16 +775,28 @@ class RequirementsClarifier:
     # ─── Helpers ───────────────────────────────────────────────
 
     def _extract_mount_mode(self, req_lower: str) -> Optional[str]:
-        """Extract explicit mount_mode ('partbody' or 'part') from lowered request text."""
+        """Extract an explicit mount_mode from lowered request text.
+
+        The explicit ``mount_mode=`` form is matched before any substring.
+        ``package`` is tested before ``part`` because ``mount_mode=package``
+        contains the characters ``mount_mode=part``.
+        """
         import re
-        if any(k in req_lower for k in ("partbody", "part body", "mode a", "模式a", "模式 a", "mount_mode=partbody", "mount_mode: partbody")):
-            return "partbody"
+        explicit = re.search(
+            r'\bmount_mode\s*[:=]\s*(package|partbody|part)\b', req_lower
+        )
+        if explicit:
+            return explicit.group(1)
         if any(k in req_lower for k in (
-            "mount_mode=part", "mount_mode: part", "mode b", "模式b", "模式 b",
+            "partbody", "part body", "mode a", "模式a", "模式 a",
+        )):
+            return "partbody"
+        if "package" in req_lower or "双模式包" in req_lower:
+            return "package"
+        if any(k in req_lower for k in (
+            "mode b", "模式b", "模式 b",
             "part root", "part_root", "part根", "part 根", "挂在part下", "挂在 part 下",
         )):
-            return "part"
-        if re.search(r'\bmount_mode\s*[:=]\s*part\b', req_lower):
             return "part"
         return None
 

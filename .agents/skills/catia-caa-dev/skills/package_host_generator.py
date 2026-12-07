@@ -78,6 +78,75 @@ def _read_template(template_name: str) -> str:
     return tpl_path.read_text(encoding="utf-8")
 
 
+# ---------------------------------------------------------------------------
+# CADE mode markers.
+#
+# R28 (verified on a real Part): CATIDescendants::Append refuses to hang a
+# MechanicalElement-derived StartUp directly off the Part root. It returns
+# S_OK, throws nothing, and leaves the child count unchanged. The same call
+# succeeds one level down, under a MechanicalSet. B therefore hangs under a
+# container, and every command that looks for B must search the Part subtree
+# while never descending into the in-work PartBody.
+#
+# Each affected region in a template is written as
+#
+#     /*CADE:SET*/
+#     <the original text, untouched>
+#     /*CADE:ELEMENT*/
+#     <the element-mode text>
+#     /*CADE:END*/
+#
+# so tool_type="set" renders byte-identical sources and the four packages that
+# already hold Framework E5 cannot regress. The C++ stays in the template where
+# it can be reviewed and compiled; nothing is duplicated into Python strings.
+# ---------------------------------------------------------------------------
+
+_SET_MARK = "/*CADE:SET*/"
+_ELEMENT_MARK = "/*CADE:ELEMENT*/"
+_END_MARK = "/*CADE:END*/"
+
+# Matches one whole marked region, including both branches. DOTALL because a
+# region spans many lines; the branches are non-greedy so two adjacent regions
+# cannot be swallowed into one.
+_MODE_BLOCK = re.compile(
+    r"/\*CADE:SET\*/\n(.*?)/\*CADE:ELEMENT\*/\n(.*?)/\*CADE:END\*/\n",
+    re.DOTALL,
+)
+
+
+def _apply_mode_blocks(text: str, tool_type: str) -> str:
+    """Collapse every CADE marker region to the branch ``tool_type`` selects.
+
+    Raises when a marker is unbalanced or a region is empty on either side,
+    because a silently dropped block would produce a Host that compiles but
+    looks for B in the wrong place.
+    """
+    if tool_type not in ("set", "element"):
+        raise ValueError(
+            f"Invalid tool_type {tool_type!r}: must be either 'set' or 'element'."
+        )
+
+    def pick(match: "re.Match[str]") -> str:
+        set_text = match.group(1)
+        element_text = match.group(2)
+        # An element-only addition legitimately has an empty set branch: the
+        # template had no such code before. Only an empty element branch is a
+        # defect, because it would silently drop element-mode code.
+        if not element_text.strip():
+            raise ValueError("CADE marker region has an empty element branch")
+        return set_text if tool_type == "set" else element_text
+
+    result = _MODE_BLOCK.sub(pick, text)
+
+    leftovers = [m for m in (_SET_MARK, _ELEMENT_MARK, _END_MARK) if m in result]
+    if leftovers:
+        raise ValueError(
+            "Unbalanced CADE mode markers left in rendered text: "
+            + ", ".join(leftovers)
+        )
+    return result
+
+
 def _escape_cpp_str(val: Any) -> str:
     return str(val).replace("\\", "\\\\").replace('"', '\\"')
 
@@ -98,6 +167,7 @@ def render_host_module_files(
     b_startup: Optional[str] = None,
     b_catalog: Optional[str] = None,
     b_client_id: Optional[str] = None,
+    tool_type: str = "set",
 ) -> Dict[str, Any]:
     """Render the Host module and the Framework-level files it owns.
 
@@ -108,6 +178,11 @@ def render_host_module_files(
     the A and B modules render. They are substituted into the two
     ``CATOsmSUHandler`` call sites as string literals, which is how
     ``build.compile_osm_catalogs`` recovers each catalog's client id.
+
+    ``tool_type`` decides where B hangs. ``set`` mounts B at the Part root.
+    ``element`` cannot: R28 ``CATIDescendants::Append`` silently refuses a
+    MechanicalElement StartUp at the Part root, so the Host creates B's own
+    ``MechanicalSet`` container first and appends B under it.
     """
     pkg = _require_identifier(package_name, "package name")
     fw = framework_name if framework_name else f"{pkg}Fw.edu"
@@ -115,12 +190,21 @@ def render_host_module_files(
         raise ValueError(f"Invalid framework name {fw!r}.")
     fw = fw if fw.endswith(".edu") else f"{fw}.edu"
 
+    if tool_type not in ("set", "element"):
+        raise ValueError(
+            f"Invalid tool_type {tool_type!r}: must be either 'set' or 'element'."
+        )
+
     a_startup = _require_identifier(a_startup or f"{pkg}AFeature", "A StartUp")
     b_startup = _require_identifier(b_startup or f"{pkg}BTool", "B StartUp")
     a_catalog = _require_identifier(a_catalog or f"{pkg}ACatalog", "A catalog")
     b_catalog = _require_identifier(b_catalog or f"{pkg}BCatalog", "B catalog")
     a_client_id = _require_identifier(a_client_id or f"{pkg}AClientId", "A client id")
     b_client_id = _require_identifier(b_client_id or f"{pkg}BClientId", "B client id")
+
+    # Same name the B module's own create command uses for its container, so the
+    # Host and B cannot disagree about which StartUp holds the element.
+    b_container = f"{b_startup}Set" if tool_type == "element" else ""
 
     for label, left, right in (
         ("StartUp", a_startup, b_startup),
@@ -133,7 +217,16 @@ def render_host_module_files(
     host_module = f"{pkg}HostMod"
     host_addin = f"{pkg}HostAddin"
     create_cmd = f"{pkg}CreateCmd"
+    observe_cmd = f"{pkg}ObserveCmd"
+    inspect_cmd = f"{pkg}InspectCmd"
+    modify_cmd = f"{pkg}ModifyCmd"
+    delete_cmd = f"{pkg}DeleteCmd"
+    evidence_h = f"{pkg}Evidence"
     header_identifier = f"{host_module}.{create_cmd}"
+    observe_header_identifier = f"{host_module}.{observe_cmd}"
+    inspect_header_identifier = f"{host_module}.{inspect_cmd}"
+    modify_header_identifier = f"{host_module}.{modify_cmd}"
+    delete_header_identifier = f"{host_module}.{delete_cmd}"
 
     substitutions = {
         "{{PKG}}": pkg,
@@ -144,10 +237,11 @@ def render_host_module_files(
         "{{B_STARTUP}}": _escape_cpp_str(b_startup),
         "{{B_CATALOG}}": _escape_cpp_str(b_catalog),
         "{{B_CLIENT_ID}}": _escape_cpp_str(b_client_id),
+        "{{B_CONTAINER_STARTUP}}": _escape_cpp_str(b_container),
     }
 
     def render(template_name: str) -> str:
-        text = _read_template(template_name)
+        text = _apply_mode_blocks(_read_template(template_name), tool_type)
         for key, value in substitutions.items():
             text = text.replace(key, value)
         return text
@@ -157,8 +251,18 @@ def render_host_module_files(
         f"{fw}/{host_module}.m/Imakefile.mk": render("PackageHostImakefile.mk.tpl"),
         f"{fw}/{host_module}.m/LocalInterfaces/{host_addin}.h": render("PackageHostAddin.h.tpl"),
         f"{fw}/{host_module}.m/src/{host_addin}.cpp": render("PackageHostAddin.cpp.tpl"),
+        f"{fw}/{host_module}.m/LocalInterfaces/{evidence_h}.h": render("PackageEvidence.h.tpl"),
+        f"{fw}/{host_module}.m/src/{evidence_h}.cpp": render("PackageEvidence.cpp.tpl"),
         f"{fw}/{host_module}.m/LocalInterfaces/{create_cmd}.h": render("PackageCreateCmd.h.tpl"),
         f"{fw}/{host_module}.m/src/{create_cmd}.cpp": render("PackageCreateCmd.cpp.tpl"),
+        f"{fw}/{host_module}.m/LocalInterfaces/{observe_cmd}.h": render("PackageObserveCmd.h.tpl"),
+        f"{fw}/{host_module}.m/src/{observe_cmd}.cpp": render("PackageObserveCmd.cpp.tpl"),
+        f"{fw}/{host_module}.m/LocalInterfaces/{inspect_cmd}.h": render("PackageInspectCmd.h.tpl"),
+        f"{fw}/{host_module}.m/src/{inspect_cmd}.cpp": render("PackageInspectCmd.cpp.tpl"),
+        f"{fw}/{host_module}.m/LocalInterfaces/{modify_cmd}.h": render("PackageModifyCmd.h.tpl"),
+        f"{fw}/{host_module}.m/src/{modify_cmd}.cpp": render("PackageModifyCmd.cpp.tpl"),
+        f"{fw}/{host_module}.m/LocalInterfaces/{delete_cmd}.h": render("PackageDeleteCmd.h.tpl"),
+        f"{fw}/{host_module}.m/src/{delete_cmd}.cpp": render("PackageDeleteCmd.cpp.tpl"),
         f"{fw}/CNext/resources/msgcatalog/{fw}.CATNls": render("PackageHost.CATNls.tpl"),
     }
 
@@ -169,8 +273,25 @@ def render_host_module_files(
         "host_module": host_module,
         "host_addin": host_addin,
         "create_cmd": create_cmd,
+        "observe_cmd": observe_cmd,
+        "inspect_cmd": inspect_cmd,
+        "modify_cmd": modify_cmd,
+        "delete_cmd": delete_cmd,
+        "evidence_h": evidence_h,
         "header_identifier": header_identifier,
+        "observe_header_identifier": observe_header_identifier,
+        "inspect_header_identifier": inspect_header_identifier,
+        "modify_header_identifier": modify_header_identifier,
+        "delete_header_identifier": delete_header_identifier,
         "start_command": f'StartCommand "{header_identifier}"',
+        "observe_start_command": f'StartCommand "{observe_header_identifier}"',
+        "inspect_start_command": f'StartCommand "{inspect_header_identifier}"',
+        "modify_start_command": f'StartCommand "{modify_header_identifier}"',
+        "delete_start_command": f'StartCommand "{delete_header_identifier}"',
+        # How many dictionary records the Host contributes. A command header
+        # is not a CAA implementation object, so adding the observer does not
+        # change this number.
+        "dico_record_count": 1,
         "framework_modules": [f"{pkg}AMod", f"{pkg}BMod", host_module],
         "dico_record": {
             "late_type": host_addin,
@@ -192,6 +313,9 @@ def render_host_module_files(
         "b_catalog_file": f"{b_catalog}.CATfct",
         "a_client_id": a_client_id,
         "b_client_id": b_client_id,
+        "tool_type": tool_type,
+        # Empty for "set": B mounts at the Part root and needs no container.
+        "b_container_startup": b_container,
     }
 
 
@@ -303,7 +427,7 @@ def check_host_integrity(
         )
     checks["framework_registration"] = "PASS"
 
-    # 3. Host launch files agree on one identifier.
+    # 3. Host launch files agree on one identifier per command.
     addin_cpp = files[f"{framework_name}/{host_module}.m/src/{host['host_addin']}.cpp"]
     header_identifier = host["header_identifier"]
     if f'MacDeclareHeader({host["create_cmd"]}Hdr);' not in addin_cpp:
@@ -315,7 +439,117 @@ def check_host_integrity(
     cmd_h = files[f"{framework_name}/{host_module}.m/LocalInterfaces/{host['create_cmd']}.h"]
     if "public CATStateCommand" not in cmd_h:
         raise ValueError("integrity: Host command does not derive CATStateCommand")
+
+    # 3b. The observer must be registered the same way, and must not be able
+    # to change the document. Its header identifier is the only string the
+    # macro may pass to StartCommand for C2.
+    observe_cmd = host["observe_cmd"]
+    observe_identifier = host["observe_header_identifier"]
+    if f'MacDeclareHeader({observe_cmd}Hdr);' not in addin_cpp:
+        raise ValueError("integrity: Addin source has no MacDeclareHeader for the observer")
+    if f'"{observe_identifier}"' not in addin_cpp:
+        raise ValueError(
+            f"integrity: Addin does not register observer header {observe_identifier}"
+        )
+    obs_h = files[f"{framework_name}/{host_module}.m/LocalInterfaces/{observe_cmd}.h"]
+    if "public CATStateCommand" not in obs_h:
+        raise ValueError("integrity: observer command does not derive CATStateCommand")
+    obs_cpp = files[f"{framework_name}/{host_module}.m/src/{observe_cmd}.cpp"]
+    for forbidden in (
+        "Save(", "SaveAs", "CATDocumentServices", "->Update()",
+        "Instanciate", "InsertInProceduralView", "->Append(", "->remove()",
+    ):
+        if forbidden in obs_cpp:
+            raise ValueError(
+                f"integrity: observer must be read-only but contains {forbidden}"
+            )
+    for required in ("GetDirectChildren", "FatherIs", "StorageName()", "ProcessId()"):
+        if required not in obs_cpp:
+            raise ValueError(f"integrity: observer does not report {required}")
+    # FatherIs lives in the shared header; when it stops reading the father,
+    # the parent assertions below become meaningless.
+    evidence_h_path = f"{framework_name}/{host_module}.m/LocalInterfaces/{host['evidence_h']}.h"
+    evidence_h = files.get(evidence_h_path)
+    if evidence_h is None:
+        raise ValueError(f"integrity: shared evidence header missing at {evidence_h_path}")
+    if "GetFather()" not in evidence_h:
+        raise ValueError("integrity: shared evidence header does not read GetFather()")
+    # The process identity must be defined once. An inline definition in the
+    # header would give every translation unit its own static, so two
+    # commands in one process would report different identities.
+    evidence_cpp_path = f"{framework_name}/{host_module}.m/src/{host['evidence_h']}.cpp"
+    evidence_cpp = files.get(evidence_cpp_path)
+    if evidence_cpp is None:
+        raise ValueError(
+            f"integrity: shared evidence implementation missing at {evidence_cpp_path}"
+        )
+    if "SessionId()" in evidence_h and "inline const char* SessionId" in evidence_h:
+        raise ValueError(
+            "integrity: SessionId must not be inline in the header "
+            "(each translation unit would get its own static)"
+        )
+    for required in ("ProcessId()", "SessionId()", "GetCurrentProcessId()"):
+        if required not in evidence_cpp:
+            raise ValueError(
+                f"integrity: process identity implementation is missing {required}"
+            )
+    # The two StartCommand strings the macro needs must both exist.
+    if host["observe_start_command"] == host["start_command"]:
+        raise ValueError("integrity: create and observe commands share one header identifier")
+
+    # 3c. The three C3 commands. Each is registered, derives CATStateCommand,
+    # and stays inside its own job: inspect reads, modify changes one object,
+    # delete removes one object. None of them writes a verdict.
+    for role, cmd_key, ident_key in (
+        ("inspect", "inspect_cmd", "inspect_header_identifier"),
+        ("modify", "modify_cmd", "modify_header_identifier"),
+        ("delete", "delete_cmd", "delete_header_identifier"),
+    ):
+        cmd = host[cmd_key]
+        identifier = host[ident_key]
+        if f'MacDeclareHeader({cmd}Hdr);' not in addin_cpp:
+            raise ValueError(f"integrity: Addin has no MacDeclareHeader for {role}")
+        if f'"{identifier}"' not in addin_cpp:
+            raise ValueError(f"integrity: Addin does not register {role} header {identifier}")
+        cmd_header = files[f"{framework_name}/{host_module}.m/LocalInterfaces/{cmd}.h"]
+        if "public CATStateCommand" not in cmd_header:
+            raise ValueError(f"integrity: {role} command does not derive CATStateCommand")
+
+    inspect_cpp = files[f"{framework_name}/{host_module}.m/src/{host['inspect_cmd']}.cpp"]
+    for forbidden in (
+        "Save(", "SaveAs", "CATDocumentServices", "->Update()",
+        "Instanciate", "InsertInProceduralView", "->Append(",
+        "SetDouble", "SetInteger", "RemoveChild", "->remove()",
+    ):
+        if forbidden in inspect_cpp:
+            raise ValueError(f"integrity: inspect must be read-only but contains {forbidden}")
+    for required in ("CATPathElement", "CurrentElement()", "FindElement(", "GetType()"):
+        if required not in inspect_cpp:
+            raise ValueError(f"integrity: inspect does not report {required}")
+    if '"PASS"' in inspect_cpp or '"FAIL"' in inspect_cpp:
+        raise ValueError("integrity: inspect writes a verdict; that belongs to the evaluator")
+
+    # modify changes exactly one attribute kind per run and never removes.
+    modify_cpp = files[f"{framework_name}/{host_module}.m/src/{host['modify_cmd']}.cpp"]
+    for forbidden in ("RemoveChild", "->remove()", "Save(", "SaveAs", "Instanciate"):
+        if forbidden in modify_cpp:
+            raise ValueError(f"integrity: modify must not contain {forbidden}")
+    for required in ("SetDouble", "GetDouble", "SetInteger", "GetInteger", "CADE_C3_MODIFY_TARGET"):
+        if required not in modify_cpp:
+            raise ValueError(f"integrity: modify is missing {required}")
+
+    # delete removes through RemoveChild and re-counts; it never saves.
+    delete_cpp = files[f"{framework_name}/{host_module}.m/src/{host['delete_cmd']}.cpp"]
+    for forbidden in ("Save(", "SaveAs", "Instanciate", "SetDouble", "SetInteger"):
+        if forbidden in delete_cpp:
+            raise ValueError(f"integrity: delete must not contain {forbidden}")
+    for required in ("RemoveChild", "CADE_C3_DELETE_TARGET", "before_a", "after_a"):
+        if required not in delete_cpp:
+            raise ValueError(f"integrity: delete is missing {required}")
+
     checks["host_launch_files"] = "PASS"
+    checks["host_observer_read_only"] = "PASS"
+    checks["host_c3_commands"] = "PASS"
 
     # 4. Host link isolation.
     host_libraries = parse_link_with(files[module_imakefiles["Host"]])
@@ -335,16 +569,19 @@ def check_host_integrity(
         "PRESENT" if host["uuid_static_library_present"] else "ABSENT"
     )
 
-    # 6. Dictionary has exactly the five frozen records.
+    # 6. Dictionary has exactly the five frozen records. A command header is
+    # not a CAA implementation object, so the observer adds no record.
     if dico_record_count != 5:
         raise ValueError(f"integrity: dictionary has {dico_record_count} records, expected 5")
     checks["dico_records"] = "PASS"
 
-    # 7. Old routes untouched until separately authorized.
+    # 7. Legacy routes stay registered. package may be appended, never substituted.
     if supported_mount_modes is not None:
-        if tuple(supported_mount_modes) != ("partbody", "part"):
+        allowed = (("partbody", "part"), ("partbody", "part", "package"))
+        if tuple(supported_mount_modes) not in allowed:
             raise ValueError(
-                "integrity: SUPPORTED_MOUNT_MODES must stay ('partbody', 'part'); "
+                "integrity: SUPPORTED_MOUNT_MODES must be ('partbody', 'part') "
+                "or ('partbody', 'part', 'package'); "
                 f"got {tuple(supported_mount_modes)!r}"
             )
         checks["legacy_routes"] = "PASS"

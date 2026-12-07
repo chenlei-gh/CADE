@@ -14,6 +14,8 @@
 #include "CATIPrtContainer.h"
 #include "CATIPrtPart.h"
 #include "LifeCycleObject.h"
+#include "CATError.h"
+#include "CATErrorMacros.h"
 
 // CATIA UI & Document Frameworks
 #include "CATCreateExternalObject.h"
@@ -95,10 +97,10 @@ CATISpecObject_var {{TOOL_NAME}}CreateCmd::InstantiateAndMountUnderPartRoot()
 
   CATOsmSUHandler suHandler(startupType, clientId, catalogName);
   rc = suHandler.Instanciate(spTool, piPrtContainer);
-  piPrtContainer->Release();
-  piPrtContainer = NULL;
   if (FAILED(rc) || spTool == NULL_var)
   {
+    piPrtContainer->Release();
+    piPrtContainer = NULL;
     return spTool;
   }
 
@@ -114,27 +116,9 @@ CATISpecObject_var {{TOOL_NAME}}CreateCmd::InstantiateAndMountUnderPartRoot()
     piAttrAccess = NULL;
   }
 
-  // ----------------------------------------------------------------------------
-  // Mount at Part Root via CATIDescendants::Append
-  // ----------------------------------------------------------------------------
-  CATIDescendants* pPartDescendants = NULL;
-  rc = spPart->QueryInterface(IID_CATIDescendants, (void**)&pPartDescendants);
-  if (SUCCEEDED(rc) && pPartDescendants)
-  {
-    pPartDescendants->Append(spTool);
-    pPartDescendants->Release();
-    pPartDescendants = NULL;
-  }
-  else
-  {
-    // Append failed: Roll back instance using LifeCycleObject::remove()
-    LifeCycleObject_var spLifeCycle = spTool;
-    if (spLifeCycle != NULL_var)
-    {
-      spLifeCycle->remove();
-    }
-    spTool = NULL_var;
-  }
+{{MOUNT_UNDER_CONTAINER}}
+  piPrtContainer->Release();
+  piPrtContainer = NULL;
 
   return spTool;
 }

@@ -35,9 +35,36 @@ _SKILL_DIR = Path(__file__).resolve().parent
 if str(_SKILL_DIR) not in sys.path:
     sys.path.insert(0, str(_SKILL_DIR))
 
+from package_c2_evidence import C1_COEXIST, DOCUMENT_RESTORE, PROCESS_RESTART
+from package_c3_evidence import (
+    DELETE_A,
+    DELETE_B,
+    IDENTIFY_A,
+    IDENTIFY_B,
+    MODIFY_A,
+    MODIFY_B,
+    PATH_A,
+    PATH_B,
+)
 from utils import Logger
 
 PROBE_TEMPLATE_PATH = _SKILL_DIR.parent / "templates" / "form_feature" / "FormFeatureProbe.cpp.tpl"
+
+# The eleven independent records required for Framework E5. Imported from the
+# C2/C3 evidence modules so this file does not keep a second handwritten list.
+FRAMEWORK_E5_CHECKS = (
+    C1_COEXIST,
+    DOCUMENT_RESTORE,
+    PROCESS_RESTART,
+    IDENTIFY_A,
+    IDENTIFY_B,
+    PATH_A,
+    PATH_B,
+    MODIFY_A,
+    MODIFY_B,
+    DELETE_B,
+    DELETE_A,
+)
 
 
 class EvidenceLevel:
@@ -252,11 +279,14 @@ def evaluate_mode_b_tool_object(
 
 
 def evaluate_coexistence(data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Evaluate C1-C3 dual-mode coexistence in a single CATPart.
+    """Evaluate the legacy C1-C3 summary probe payload.
 
     C1: Mode A and Mode B coexist in same part without interference
     C2: Save/close/reopen dual restoration
     C3: Selection, type identification, modification, deletion
+
+    A summary PASS is at most E4. These three booleans cannot grant
+    Framework E5; that decision belongs to ``evaluate_framework_e5``.
     """
     results: Dict[str, Dict[str, Any]] = {
         "C1_coexist": {"status": "NOT_EVALUATED", "evidence": "NONE", "details": "Dual mode coexistence in one CATPart"},
@@ -268,6 +298,7 @@ def evaluate_coexistence(data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         return {
             "overall_status": "NOT_EVALUATED",
             "max_evidence_level": "NONE",
+            "framework_e5": "NOT_EVALUATED",
             "items": results,
             "violations": ["Coexistence evidence not present in probe payload."],
         }
@@ -278,21 +309,92 @@ def evaluate_coexistence(data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     for k in ("C1_coexist", "C2_dual_restore", "C3_crud_operations"):
         item = coex.get(k, {})
         st = item.get("status", "FAIL")
+        # Summary rows never reach E5. A passing row is still only a probe
+        # boolean, so it stays at the runtime-probe ceiling.
         results[k] = {
             "status": st,
-            "evidence": EvidenceLevel.E5_WORKFLOW if st == "PASS" else EvidenceLevel.E4_RUNTIME,
+            "evidence": EvidenceLevel.E4_RUNTIME,
             "details": item.get("details", ""),
         }
         if st != "PASS":
             violations.append(f"COEXISTENCE_FAILURE: {k} did not pass ({item.get('details', '')})")
 
     overall_status = "PASS" if not violations else "FAIL"
-    max_ev = EvidenceLevel.E5_WORKFLOW if overall_status == "PASS" else EvidenceLevel.E4_RUNTIME
     return {
         "overall_status": overall_status,
-        "max_evidence_level": max_ev,
+        "max_evidence_level": EvidenceLevel.E4_RUNTIME,
+        "framework_e5": "NOT_EVALUATED",
         "items": results,
         "violations": violations,
+    }
+
+
+def evaluate_framework_e5(
+    checks: Optional[Dict[str, Any]],
+    *,
+    generated_by_cade: bool = False,
+    mount_mode_registered: bool = False,
+) -> Dict[str, Any]:
+    """Score Framework E5 from eleven independent check records.
+
+    PASS requires every id in ``FRAMEWORK_E5_CHECKS`` to be present, to use
+    that same id as its ``check_id``, and to have ``status`` ``PASS``, plus
+    both generation flags. A missing record is ``NOT_EVALUATED``. Any record
+    that ran and is not PASS is ``FAIL``. Records that all pass but were not
+    produced through the registered package entry stay ``NOT_EVALUATED``:
+    a direct ``write_package`` result cannot be promoted.
+
+    ``proves_runtime`` is always false. This function only scores records it
+    was given; it does not launch CATIA and does not prove this process did.
+    """
+    items: Dict[str, Dict[str, Any]] = {}
+    missing: List[str] = []
+    failed: List[str] = []
+    supplied = checks if isinstance(checks, dict) else {}
+
+    for check_id in FRAMEWORK_E5_CHECKS:
+        record = supplied.get(check_id)
+        if not isinstance(record, dict):
+            items[check_id] = {"status": "NOT_EVALUATED", "check_id": None}
+            missing.append(check_id)
+            continue
+        status = record.get("status")
+        recorded_id = record.get("check_id")
+        items[check_id] = {"status": status, "check_id": recorded_id}
+        if status == "FAIL":
+            failed.append(check_id)
+        elif status != "PASS" or recorded_id != check_id:
+            # Absent, NOT_EVALUATED, or a record whose check_id does not
+            # match the key. None of those is a completed PASS.
+            missing.append(check_id)
+
+    flags_ok = bool(generated_by_cade) and bool(mount_mode_registered)
+    if failed:
+        framework_e5 = "FAIL"
+    elif missing or not flags_ok:
+        framework_e5 = "NOT_EVALUATED"
+    else:
+        framework_e5 = "PASS"
+
+    reasons: List[str] = []
+    if missing:
+        reasons.append("missing or not evaluated: " + ", ".join(missing))
+    if failed:
+        reasons.append("failed: " + ", ".join(failed))
+    if not flags_ok:
+        reasons.append(
+            "generated_by_cade and mount_mode_registered must both be true; "
+            "a direct write_package result cannot grant Framework E5"
+        )
+
+    return {
+        "framework_e5": framework_e5,
+        "proves_runtime": False,
+        "generated_by_cade": bool(generated_by_cade),
+        "mount_mode_registered": bool(mount_mode_registered),
+        "required_checks": list(FRAMEWORK_E5_CHECKS),
+        "items": items,
+        "reasons": reasons,
     }
 
 

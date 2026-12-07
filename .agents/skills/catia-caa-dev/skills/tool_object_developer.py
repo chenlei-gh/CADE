@@ -99,9 +99,36 @@ def _compose_tool_object(
     if tool_type == "set":
         base_ref = "MechanicalSet@`MechMod.feat`"
         super_type = "MechanicalSet@MechMod.feat"
+        container_feature = ""
     else:
         base_ref = "MechanicalElement@`MechMod.feat`"
         super_type = "MechanicalElement@MechMod.feat"
+        # R28 (verified on a real Part): CATIDescendants::Append silently refuses
+        # to hang a MechanicalElement-derived StartUp directly off the Part root.
+        # It returns S_OK, throws nothing, and leaves the child count unchanged.
+        # The same call succeeds one level down, under a MechanicalSet.
+        # CAAMmrMultiMeasureAndMeasureSetCatalog.osm declares both StartUps in one
+        # catalog for exactly this reason, and CAAMmrMultiMeasureStCmd never appends
+        # the element to the Part root.
+        #
+        # The container is declared in the same catalog, after the element feature
+        # line, because package_orchestrator._FEATURE_LINE takes the first feature
+        # line as the B StartUp and package_mount_rules requires it to be the
+        # element. The container adds no attribute and no dictionary record: it is
+        # reached through the specification tree, never through CATINavigateObject.
+        # The comment below is read by package_orchestrator._catalog_from_osm, which
+        # scans the whole file for two forbidden literals. It must therefore not spell
+        # them out, not even to say they are absent.
+        container_feature = (
+            "\n"
+            "    // ----------------------------------------------------------------------\n"
+            "    // Mount container. A MechanicalElement StartUp cannot be appended to the\n"
+            "    // Part root in R28; it is appended under this MechanicalSet instead.\n"
+            "    // Same catalog and same client id as the element above.\n"
+            "    // ----------------------------------------------------------------------\n"
+            f"    feature `{tool_name}Set` MechanicalSet@`MechMod.feat` #startup {{\n"
+            "    }\n"
+        )
 
     params = parameters or [
         {"name": "ToolEnabled", "type": "int", "default": 1, "comment": "Enable/Disable flag"},
@@ -163,6 +190,8 @@ def _compose_tool_object(
         base_ref=base_ref,
         str_osm_attrs="\n".join(osm_attrs),
         str_init_attrs="\n".join(init_attrs),
+        container_feature=container_feature,
+        tool_type=tool_type,
     )
     return {
         "files": files,
@@ -173,10 +202,101 @@ def _compose_tool_object(
         "client_id": cid,
         "tool_type": tool_type,
         "super_type": super_type,
+        # Only tool_type="element" mounts through a container. None otherwise.
+        "container_startup": f"{tool_name}Set" if tool_type == "element" else None,
         "interfaces": [
             "CATINavigateObject",
         ],
     }
+
+
+def _render_mount_body(tool_type: str) -> str:
+    """Return the mount block of the B module's own create command.
+
+    ``set`` keeps the Part-root append exactly as before, because a
+    MechanicalSet StartUp does mount at the Part root in R28 and the existing
+    tests assert that literal. ``element`` creates the container first, hangs it
+    off the Part root, and appends the element under it.
+    """
+    if tool_type != "element":
+        return (
+            "  // ----------------------------------------------------------------------------\n"
+            "  // Mount at Part Root via CATIDescendants::Append\n"
+            "  // ----------------------------------------------------------------------------\n"
+            "  CATIDescendants* pPartDescendants = NULL;\n"
+            "  rc = spPart->QueryInterface(IID_CATIDescendants, (void**)&pPartDescendants);\n"
+            "  if (SUCCEEDED(rc) && pPartDescendants)\n"
+            "  {\n"
+            "    pPartDescendants->Append(spTool);\n"
+            "    pPartDescendants->Release();\n"
+            "    pPartDescendants = NULL;\n"
+            "  }\n"
+            "  else\n"
+            "  {\n"
+            "    // Append failed: Roll back instance using LifeCycleObject::remove()\n"
+            "    LifeCycleObject_var spLifeCycle = spTool;\n"
+            "    if (spLifeCycle != NULL_var)\n"
+            "    {\n"
+            "      spLifeCycle->remove();\n"
+            "    }\n"
+            "    spTool = NULL_var;\n"
+            "  }\n"
+        )
+    return (
+        "  // ----------------------------------------------------------------------------\n"
+        "  // Mount under a MechanicalSet container, never at the Part root.\n"
+        "  // R28: appending a MechanicalElement StartUp to the Part root returns S_OK,\n"
+        "  // throws nothing, and leaves the child count unchanged. The same call works\n"
+        "  // one level down, under a MechanicalSet.\n"
+        "  // ----------------------------------------------------------------------------\n"
+        "  CATUnicodeString containerType(\"{{CONTAINER_STARTUP}}\");\n"
+        "  CATISpecObject_var spContainer;\n"
+        "  rc = E_FAIL;\n"
+        "  CATTry\n"
+        "  {\n"
+        "    CATOsmSUHandler containerHandler(containerType, clientId, catalogName);\n"
+        "    rc = containerHandler.Instanciate(spContainer, piPrtContainer);\n"
+        "  }\n"
+        "  CATCatch(CATError, err)\n"
+        "  {\n"
+        "    if (err) ::Flush(err);\n"
+        "    rc = E_FAIL;\n"
+        "  }\n"
+        "  CATEndTry\n"
+        "\n"
+        "  bool mounted = false;\n"
+        "  if (SUCCEEDED(rc) && spContainer != NULL_var)\n"
+        "  {\n"
+        "    CATIDescendants* pPartDescendants = NULL;\n"
+        "    rc = spPart->QueryInterface(IID_CATIDescendants, (void**)&pPartDescendants);\n"
+        "    if (SUCCEEDED(rc) && pPartDescendants)\n"
+        "    {\n"
+        "      pPartDescendants->Append(spContainer);\n"
+        "      pPartDescendants->Release();\n"
+        "      pPartDescendants = NULL;\n"
+        "    }\n"
+        "\n"
+        "    CATIDescendants* pContainerDescendants = NULL;\n"
+        "    rc = spContainer->QueryInterface(IID_CATIDescendants, (void**)&pContainerDescendants);\n"
+        "    if (SUCCEEDED(rc) && pContainerDescendants)\n"
+        "    {\n"
+        "      pContainerDescendants->Append(spTool);\n"
+        "      pContainerDescendants->Release();\n"
+        "      pContainerDescendants = NULL;\n"
+        "      mounted = true;\n"
+        "    }\n"
+        "  }\n"
+        "\n"
+        "  if (!mounted)\n"
+        "  {\n"
+        "    // Roll back both so the Part keeps no half-mounted pair.\n"
+        "    LifeCycleObject_var spToolLife = spTool;\n"
+        "    if (spToolLife != NULL_var) spToolLife->remove();\n"
+        "    LifeCycleObject_var spContainerLife = spContainer;\n"
+        "    if (spContainerLife != NULL_var) spContainerLife->remove();\n"
+        "    spTool = NULL_var;\n"
+        "  }\n"
+    )
 
 
 def _render_tool_object_files(
@@ -189,6 +309,8 @@ def _render_tool_object_files(
     base_ref: str,
     str_osm_attrs: str,
     str_init_attrs: str,
+    container_feature: str = "",
+    tool_type: str = "set",
 ) -> Dict[str, str]:
     files_to_generate: Dict[str, str] = {}
 
@@ -215,6 +337,7 @@ def _render_tool_object_files(
         .replace("{{TOOL_NAME}}", tool_name)
         .replace("{{BASE_STARTUP_REF}}", base_ref)
         .replace("{{OSM_ATTRIBUTES}}", str_osm_attrs)
+        .replace("{{CONTAINER_FEATURE}}", container_feature)
     )
     files_to_generate[f"{fw_name}/CNext/resources/graphic/{cat_name}.osm"] = osm_content
 
@@ -238,6 +361,10 @@ def _render_tool_object_files(
         .replace("{{CATALOG_NAME}}", cat_name)
         .replace("{{CLIENT_ID}}", _escape_cpp_str(cid))
         .replace("{{CMD_INIT_TOOL_ATTRS}}", str_init_attrs)
+        # The mount block itself carries {{CONTAINER_STARTUP}}, so it has to be
+        # substituted before that placeholder is resolved.
+        .replace("{{MOUNT_UNDER_CONTAINER}}", _render_mount_body(tool_type))
+        .replace("{{CONTAINER_STARTUP}}", f"{tool_name}Set")
     )
     files_to_generate[f"{fw_name}/{mod_name}/src/{tool_name}CreateCmd.cpp"] = cmd_cpp
 

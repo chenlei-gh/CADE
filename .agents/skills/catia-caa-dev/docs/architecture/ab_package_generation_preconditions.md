@@ -139,13 +139,14 @@ B 不得出现三行 A 接口。Host 行只登记 Addin。此文件布局与当�
 
 Host 不拥有 `.osm`。A 的父类型仍是 `MechanicalFormFeature` 并保留 `#backup_startup`。B 的父类型仍是 `MechanicalSet` 或 `MechanicalElement`，不复制 backup。
 
+**element 模式的额外容器（2026-12-07 实测）**：B 的父类型为 `MechanicalElement` 时，R28 的 `CATIDescendants::Append` 挂 Part 根静默失败（返回 `S_OK`、不抛异常、子节点数不变）。因此 Host 在 element 模式下先实例化一个名为 `<BTool>Set` 的 `MechanicalSet` 容器（同 catalog、同 client id，在该 catalog 中声明于 element 特征行之后）并挂到 Part 根，再把 B 挂到容器下。`MountB` 在 element 下是三参数（`spTool, spPart, spContainer`），失败时容器与 B **两个都** `remove()`，不允许 Part 留下半挂载的一对。element 模式下 B 的父节点是容器而非 Part，这已在 `ab_coexistence_evidence_schema.md` §5 写成正式口径。
+
 不使用 `I_simple`。证据命令不创建工具栏 Starter，因此图标不参与验收。NLS 只保留实际命令使用的 key，中文文件保持 GBK。
 
 IdentityCard 仍由 `merge_prerequisites` 取并集。拓扑前置只从 A 的角色进入，`ObjectModelerNavigator` 只从 B 的角色进入。Host 角色只提供它直接调用的框架，包括探针里已有的 `System`、`ApplicationFrame`、`Dialog`、`DialogEngine`，以及第 2 节头文件所属的 `ObjectModelerBase`、`ObjectSpecsLegacy`、`MecModInterfaces`、`VisualizationBase`。
 
 ## 8. 实施前仍然不做
 
-- 不生成 package 工程。
-- 不把 `package` 加入 `SUPPORTED_MOUNT_MODES`。
-- 不修改 `evaluate_coexistence`。在评分器按第 5 节的独立文件实现前，旧综合 PASS 仍然不能授予 Framework E5。
 - 不把本节的链接库清单当成已经编译通过。它只是头文件归属和现有模板的交集，第一份 Host 实现仍需单独编译。
+
+**已完成项（2026-12-07）**：package 工程已生成、编译并在 R28 实机通过 11 项；`package` 已加入 `SUPPORTED_MOUNT_MODES`；`evaluate_coexistence` 的汇总 PASS 封顶 `E4`，`framework_e5` 由 `evaluate_framework_e5` 对 11 项独立记录判定。详见 `ab_coexistence_evidence_schema.md` §9 与 §9.0。

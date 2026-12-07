@@ -52,7 +52,7 @@ capabilities:
     status: active
     implementation:
       - mount_selector.py
-    note: Unified dual-mode tool mount selector facade (explicit partbody vs part routing).
+    note: Unified tool mount selector (explicit partbody, part, or package). package must be named; it is never guessed, and generation cannot grant framework_e5.
 
   verify_form_feature:
     status: active

@@ -11,5 +11,5 @@ document `{{CATALOG_NAME}}.CATfct` {
       // ------------------------------------------------------------------------
 {{OSM_ATTRIBUTES}}
     }
-  }
+{{CONTAINER_FEATURE}}  }
 }

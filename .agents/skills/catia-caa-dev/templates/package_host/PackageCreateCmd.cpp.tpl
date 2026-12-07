@@ -17,7 +17,13 @@
 // and is not part of the C1 check.
 //===================================================================
 
+/*CADE:SET*/
 #include "{{PKG}}CreateCmd.h"
+/*CADE:ELEMENT*/
+#include "{{PKG}}CreateCmd.h"
+// Subtree helpers shared with the other four commands.
+#include "{{PKG}}Evidence.h"
+/*CADE:END*/
 
 // Modeler & Spec Frameworks
 #include "CATCreateExternalObject.h"
@@ -286,7 +292,14 @@ void {{PKG}}CreateCmd::BuildGraph()
         CATISpecObject_var spTool = InstantiateB(piPrtContainer);
         if (spTool != NULL_var)
         {
+/*CADE:SET*/
             MountB(spTool, spPart);
+/*CADE:ELEMENT*/
+            // R28 refuses a MechanicalElement StartUp at the Part root, so B
+            // hangs under a MechanicalSet container the Host creates first.
+            CATISpecObject_var spBContainer = InstantiateBContainer(piPrtContainer);
+            MountB(spTool, spPart, spBContainer);
+/*CADE:END*/
         }
 
         piPrtContainer->Release();
@@ -425,6 +438,7 @@ HRESULT {{PKG}}CreateCmd::MountA(const CATISpecObject_var& spFeature, const CATI
     return hrMount;
 }
 
+/*CADE:SET*/
 HRESULT {{PKG}}CreateCmd::MountB(const CATISpecObject_var& spTool, const CATISpecObject_var& spPart)
 {
     if (spTool == NULL_var || spPart == NULL_var) return E_INVALIDARG;
@@ -456,6 +470,101 @@ HRESULT {{PKG}}CreateCmd::MountB(const CATISpecObject_var& spTool, const CATISpe
     }
     return hrMount;
 }
+/*CADE:ELEMENT*/
+CATISpecObject_var {{PKG}}CreateCmd::InstantiateBContainer(CATIContainer* piPrtContainer)
+{
+    CATISpecObject_var spContainer;
+    if (!piPrtContainer) return spContainer;
+
+    // Same catalog and same client id as B. The container is declared in that
+    // catalog after the element feature line.
+    CATUnicodeString containerType("{{B_CONTAINER_STARTUP}}");
+    CATUnicodeString clientId("{{B_CLIENT_ID}}");
+    CATUnicodeString catalogName("{{B_CATALOG}}.CATfct");
+
+    HRESULT rc = E_FAIL;
+    CATTry
+    {
+        CATOsmSUHandler containerHandler(containerType, clientId, catalogName);
+        rc = containerHandler.Instanciate(spContainer, piPrtContainer);
+    }
+    CATCatch(CATError, err)
+    {
+        if (err) ::Flush(err);
+        rc = E_FAIL;
+    }
+    CATEndTry
+    if (FAILED(rc) || spContainer == NULL_var) return CATISpecObject_var();
+    return spContainer;
+}
+
+HRESULT {{PKG}}CreateCmd::MountB(const CATISpecObject_var& spTool,
+                                const CATISpecObject_var& spPart,
+                                const CATISpecObject_var& spContainer)
+{
+    if (spTool == NULL_var || spPart == NULL_var || spContainer == NULL_var)
+    {
+        return E_INVALIDARG;
+    }
+
+    HRESULT hrMount = S_OK;
+
+    // Step 1: the container hangs off the Part root. A MechanicalSet does
+    // mount there in R28.
+    CATIDescendants* pPartDescendants = NULL;
+    HRESULT rc = spPart->QueryInterface(IID_CATIDescendants, (void**)&pPartDescendants);
+    if (FAILED(rc) || !pPartDescendants) return E_NOINTERFACE;
+
+    CATTry
+    {
+        pPartDescendants->Append(spContainer);
+    }
+    CATCatch(CATError, err)
+    {
+        if (err) ::Flush(err);
+        hrMount = E_FAIL;
+    }
+    CATEndTry
+    pPartDescendants->Release();
+    pPartDescendants = NULL;
+
+    // Step 2: B hangs under the container, one level below the Part.
+    if (SUCCEEDED(hrMount))
+    {
+        CATIDescendants* pContainerDescendants = NULL;
+        rc = spContainer->QueryInterface(IID_CATIDescendants, (void**)&pContainerDescendants);
+        if (FAILED(rc) || !pContainerDescendants)
+        {
+            hrMount = E_NOINTERFACE;
+        }
+        else
+        {
+            CATTry
+            {
+                pContainerDescendants->Append(spTool);
+            }
+            CATCatch(CATError, err)
+            {
+                if (err) ::Flush(err);
+                hrMount = E_FAIL;
+            }
+            CATEndTry
+            pContainerDescendants->Release();
+            pContainerDescendants = NULL;
+        }
+    }
+
+    if (FAILED(hrMount))
+    {
+        // Roll back both so the Part never keeps a half-mounted pair.
+        LifeCycleObject_var spToolLife = spTool;
+        if (spToolLife != NULL_var) spToolLife->remove();
+        LifeCycleObject_var spContainerLife = spContainer;
+        if (spContainerLife != NULL_var) spContainerLife->remove();
+    }
+    return hrMount;
+}
+/*CADE:END*/
 
 void {{PKG}}CreateCmd::WriteC1Evidence(const CATISpecObject_var& spPart)
 {
@@ -504,6 +613,7 @@ void {{PKG}}CreateCmd::WriteC1Evidence(const CATISpecObject_var& spPart)
         }
     }
 
+/*CADE:SET*/
     observed.tool_under_part = CountDirectChildrenByType(spPart, kB_StartUp);
 
     // B's father must be the Part object itself, and it must be a direct
@@ -525,6 +635,25 @@ void {{PKG}}CreateCmd::WriteC1Evidence(const CATISpecObject_var& spPart)
             }
         }
     }
+/*CADE:ELEMENT*/
+    observed.tool_under_part =
+        {{PKG}}Evidence::CountInPartSubtree(spPart, kB_StartUp, spBody);
+
+    // B sits one level down, inside its own MechanicalSet container, because
+    // R28 refuses a MechanicalElement StartUp at the Part root. The father
+    // chain must still reach the Part without crossing the in-work body.
+    observed.tool_under_part_root = false;
+    if (observed.tool_under_part > 0)
+    {
+        CATISpecObject_var spB =
+            {{PKG}}Evidence::FindInPartSubtree(spPart, kB_StartUp, spBody);
+        if (spB != NULL_var
+            && {{PKG}}Evidence::ReachesPartWithoutBody(spB, spPart, spBody))
+        {
+            observed.tool_under_part_root = true;
+        }
+    }
+/*CADE:END*/
 
     // Leakage checks: neither object may appear at the other's location.
     observed.tool_inside_partbody = (spBody != NULL_var)

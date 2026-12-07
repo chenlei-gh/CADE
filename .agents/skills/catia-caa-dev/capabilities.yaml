@@ -426,7 +426,7 @@ capabilities:
       - mount tool
     bindings:
       python: mount_selector.generate_custom_tool
-    note: 必须显式指定 mount_mode 为 'partbody' 或 'part'，严禁隐式猜测。
+    note: 必须显式指定 mount_mode 为 'partbody'、'part' 或 'package'，严禁隐式猜测。package 只编排现有 A/B 生成器加 Host，不改变 partbody/part 默认路由，也不能由生成器授予 framework_e5。
 
   - name: verify_form_feature
     description: CATIA CAA 原生实体特征与双模式工具深度运行时验证器（T1~T9 / B1~B2 / C1~C3 与 E1~E5 证据闭环）

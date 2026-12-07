@@ -1,9 +1,9 @@
 # A/B Package 生成器源码级设计
 
-**状态**：设计 + 实机编译与 C1 共存已取证（2026-12-04）。B 的不写盘渲染、A/B 内存合并、Host 最小 `CreateCmd` 源码渲染与编译前完整性检查已实施（均为内存渲染，未写盘）；`package` 仍未注册。**一次真实 `mkmk` 构建已通过**：`AuditPkgFw.edu`（A/B/Host 三 Module）在 R28 上产出三个 DLL 与两份 `.CATfct`，Host DLL 导入表不含 A/B 实现库与拓扑库。**C1 共存检查已在运行中的 CATIA 上 PASS**（7/7 观察项一致）。持久化（C2）、修改与隔离删除（C3）、界面选择仍为 `NOT_EVALUATED`；`framework_e5` 仍为 `NOT_EVALUATED`。
+**状态**：`package` 已注册为 `generate_custom_tool` 的正式入口（2026-12-04）。用该入口重新生成的 `EntryPkgFw.edu` 已在 CATIA R28 实机完成 C1、C2×2、C3×8 共 11 项，全部 PASS。**Framework E5 对这一个正式生成的 package 成立**。界面点选仍为 `NOT_EVALUATED`，且不是必需项。旧 `AuditPkg` 的 11 项 PASS 来自直接写盘，不能替代本轮证据。生成器返回值仍保持 `framework_e5=NOT_EVALUATED`、`proves_runtime=false`。
 **日期**：2026-12-04
 **前提**：`ab_package_host_file_list.md`、`ab_package_generation_preconditions.md`、`ab_coexistence_evidence_schema.md` 已确认。Host 最小链接探针的编译和 DLL 导入证据已确认。
-**本文件不授权**：创建生成器、修改 `mount_selector.py`、修改两个 developer、修改 A/B 模板、把 `package` 写入 `SUPPORTED_MOUNT_MODES`、编译、启动 CATIA、执行 Git 操作。
+**原设计冻结**（已被 2026-12-04 的有限实施授权取代）：当时本文件不授权创建生成器、修改 `mount_selector.py`、把 `package` 写入 `SUPPORTED_MOUNT_MODES`、编译或启动 CATIA。这些动作现已按授权完成。仍然禁止修改 A/B 对象模板、修改已通过 E5 的原型，以及执行 Git 操作。
 
 `capabilities.yaml` 当前登记 31 个能力。其中没有“生成三 Module package”或“编辑已有探针函数”。本设计不新增能力，也不把现有 `create_component` 当作这个生成器。
 
@@ -56,28 +56,70 @@
 改以 `D:/Vault/FSWorkspaces` 重跑、取得 `runtime_view_present: true` 后，才采信本次结果。
 
 **C1 覆盖范围**：两类对象确实同时存在于同一 CATPart，且各自的父对象正确
-（A 在命名 PartBody 内、B 在 Part 根下）。父子判定用对象身份比较（`spFather == spBody`）。
+（A 在命名 PartBody 内、B 在 Part 层——set 模式下是 Part 直接子，element 模式下是 Part 子树内
+不穿过 PartBody 的容器下；口径见 `ab_coexistence_evidence_schema.md` §5）。
+父子判定用对象身份比较（`spFather == spBody`）。
 
 **C1 不覆盖**：保存/关闭/重开（C2）、修改后读回（C3）、隔离删除（C3）、界面点选。
 `framework_e5` 仍为 `NOT_EVALUATED`——C1 是 `required_for_framework_e5` 的必要项，但不是充分项。
+
+### 1.0c C2 持久化实机结果（2026-12-04，已验证）
+
+驱动 `package_c2_driver.run_c2` 跑两次独立 `run.py --macro`，两次都是新 CATIA 进程：
+
+| 阶段 | 宏 trace | 结果 |
+|---|---|---|
+| A（`C2_phase_document`） | `PROCESS_START` → `PART_CREATED` → `CREATE_CMD_STARTED` → `SAVE_AS_OK` → `DOC_CLOSED` → `DOC_REOPENED` → `OBSERVE_CMD_STARTED` | `C2_document_restore` **PASS** |
+| B（`C2_phase_restart`） | `PROCESS_START` → `DOC_OPENED` → `OBSERVE_CMD_STARTED` | `C2_process_restart` **PASS** |
+
+两阶段 `C2_observe.json` 的 `observed` 逐项完全一致：
+
+| 观察项 | phase A | phase B |
+|---|---|---|
+| `partbody_feature_count` | 1 | 1 |
+| `part_root_tool_count` | 1 | 1 |
+| `feature_in_named_partbody` | true | true |
+| `tool_under_part_root` | true | true |
+| `tool_inside_partbody` | false | false |
+| `feature_at_part_root` | false | false |
+
+进程证据：`creation_process_id = 33220`，phase B `process_id = 37476`，两者不同；两阶段的 `document_path` 均为 `D:\Vault\FSWorkspaces\C2CoexistBase.CATPart`。
+
+**上一轮 PASS 不被采信的原因**：当时用 `session_id` 作进程身份，而 `session_id` 原先定义为头文件里的 `static`，每个编译单元各持一份，同一进程内两条命令会报出不同值，于是“新进程”无从证明。现在改为 `PackageEvidence.cpp` 单一编译单元 + `GetCurrentProcessId()`，并且 `creation_process_id` 改从 phase A 自己的 `C2_observe.json` 读取（与观察值同源）。这一轮是应用该修正后的首次重跑。
+
+**C2 不覆盖**：修改后读回（C3）、隔离删除（C3）、界面点选。
+
+**本轮新增的真实缺陷与修正**（与 C2 实现相关，均已验证）：
+
+| 缺陷 | 修正 |
+|---|---|
+| `PackageEvidence.cpp` 模板已加入渲染清单，但工作区里没有该文件（旧渲染时间戳），会导致 `ProcessId` 未解析 | 重跑 `package_writer.py --overwrite` 重渲染 31 文件 |
+| `PackageEvidence.h` 用了 `CATTry`/`CATCatch`，但只包含了 `CATError.h`（只给类型，不给宏） | 显式追加 `#include "CATErrorMacros.h"`，不再依赖其它头文件的间接包含 |
+| 观察命令漏 `CATCreateExternalObject.h`，`CATCreateClass` 未声明（`error C4430`） | 已在 `PackageObserveCmd.cpp.tpl` 补该 include |
+| 驱动在 Python 侧对宏路径做 `\\` 转义，但 VBScript 不认 `\\` 转义，导致证据中路径双写 | 已删除全部转义，直接插入原生路径 |
 
 ### 1.1 路线
 
 将来只增加一条 `package` 编排路线。现有两条路线保持原样：
 
-| 路由 | 现在 | 本设计之后 |
+| 路由 | 2026-12-04 时 | 当前（2026-12-07） |
 |---|---|---|
 | `partbody` | `generate_form_feature` | 不改 |
 | `part` | `generate_tool_object` | 不改 |
-| `package` | 被 `generate_custom_tool` 拒绝 | 将来新增；本轮不注册 |
+| `package` | 被 `generate_custom_tool` 拒绝 | **已注册**：`SUPPORTED_MOUNT_MODES = ("partbody", "part", "package")` |
 
 Package 不是第三种 CATIA 对象。它是一个 Framework 中的三个独立 Module：
 
 | Module | 职责 | 实现来源 |
 |---|---|---|
 | A | PartBody 特征，保留拓扑依赖 | 复用 `generate_form_feature` 的模板和返回内容 |
-| B | Part 根工具对象，不引入拓扑算子 | 复用 `generate_tool_object` 的模板和返回内容 |
+| B | Part 层工具对象，不引入拓扑算子 | 复用 `generate_tool_object` 的模板和返回内容 |
 | Host | 创建、挂载、检查 | 新文件；角色来自 `HostLoadProbe`，链接基线来自 `HostLinkProbe` |
+
+B 的挂载位置由 `tool_type` 决定：`set` 直接挂 Part 根；`element` 因 R28 拒绝
+`MechanicalElement` StartUp 挂 Part 根，改由 Host 先建一个 `MechanicalSet` 容器挂 Part 根，
+再把 B 挂到容器下。两种口径在 Host 模板里用 `/*CADE:SET*/ … /*CADE:ELEMENT*/ … /*CADE:END*/`
+标记块区分，`package_host_generator._apply_mode_blocks` 按 `tool_type` 收起其中一个分支。
 
 A、B 不互相调用 C++。Host 不链接 A/B 实现库，也不链接拓扑库。DICO 只定位接口实现。StartUp Catalog 只负责实例化。IdentityCard 只记录 Framework 前置，不表示加载顺序。
 
@@ -356,7 +398,9 @@ Host 通过公开 API 实例化，不调用 A/B 函数：
 
 保存和 `CATIA.Quit` 留在宏里，并且位于命令析构之后。一次宏不能同时代表保存和新进程重开。
 
-其余命令仍按前置设计分开，但不在第一份生成器里实现：
+**关闭文档会销毁拥有该命令的 editor**，命令无法在关闭之后存活。因此第二轮加入的 `ObserveCmd` 只做一件事：在宏已经把文件打开好之后，读取规格树并写 `C2_observe.json`。它不写 verdict，因为它无法在同一进程内知道宏做过什么。PASS/FAIL 由 `package_c2_evidence.py` 结合宏 trace 判定。
+
+其余命令仍按前置设计分开：
 
 | 命令 | 阶段 |
 |---|---|
@@ -436,9 +480,9 @@ Host 没有 Catalog。`validate_catalogs` 收到 Host catalog 必须继续拒绝
 |---|---|---|
 | Prototype E5 | 某个手写原型在 R28 实机通过 | 不由本设计推广 |
 | Generator E5 | 现有单路由生成物在 R28 实机通过 | 不由 package 设计代替 |
-| Framework E5 | package 生成物完成 C1、C2、C3 的 11 项独立证据 | `NOT_EVALUATED`（C1 已 PASS，C2/C3 未跑） |
+| Framework E5 | 正式入口生成的 package 完成 C1、C2、C3 的 11 项独立证据 | **成立**（`EntryPkgFw.edu`，R28，11/11 PASS）。这是实机记录的结论，不是汇总评分器给出的 |
 
-`evaluate_coexistence` 看到综合 PASS 就给 E5。新 package 测试在评分器改为读取 11 个独立文件之前，不得注册进 `SUITES`。注册时必须同步全部计数；当前不注册。
+`evaluate_coexistence` 的汇总 PASS 已封顶为 E4，且 `framework_e5` 固定 `NOT_EVALUATED`。Framework E5 只能由 `evaluate_framework_e5` 对 11 项独立记录加两个生成标志判定。新 package 测试仍不注册进 `SUITES`：`test_package_mount_rules.py` 写明注册会改变被审计的套件数，注册时必须同步全部计数。当前不注册。
 
 删除 A 与删除 B 使用独立文件副本。这个要求属于后续命令，不属于第一版 `CreateCmd`。
 
@@ -454,12 +498,16 @@ Host 没有 Catalog。`validate_catalogs` 收到 Host catalog 必须继续拒绝
 | DICO 冲突会拒绝而不是覆盖 | 已证实 | `merge_dico_records` 与其单元测试 |
 | Host 不链接 A/B 或拓扑库即可解析本轮引用的 Dassault 符号 | 已证实 | `HostLinkProbe` 导入表 |
 | Host 可由 Addin、Header、`StartCommand`、命令实例化进入进程 | 已证实 | `HostLoadProbe`；该探针没有创建对象 |
-| 三 Module 联合工程可在 R28 上编译链接 | 已证实 | `AuditPkgFw.edu` 实测产出三个 DLL 与两份 `.CATfct` |
-| Host 生成的 DLL 实际不导入 A/B 实现库与拓扑库 | 已证实 | `AuditPkgHostMod.dll` 导入表零命中 |
-| Host 命令可创建 A、B 并挂载到同一 CATPart | 已证实 | C1 实测：7/7 观察项一致，`status=PASS` |
+| 三 Module 联合工程可在 R28 上编译链接 | 已证实 | 正式入口生成的 `EntryPkgFw.edu` 产出三个 DLL 与两份 `.CATfct`；更早的 `AuditPkgFw.edu` 也编译通过，但不是正式入口产物 |
+| Host 生成的 DLL 实际不导入 A/B 实现库与拓扑库 | 已证实 | `EntryPkgHostMod.dll` 导入表 11 项，无 A/B 实现库、无拓扑库 |
+| Host 命令可创建 A、B 并挂载到同一 CATPart | 已证实 | `EntryPkg` 的 `C1_coexist` PASS：A=1、B=1，父节点正确 |
+| element 模式下 B 可经 `MechanicalSet` 容器挂到 Part 层 | 已证实 | `ElemPkg` 的 `C1_coexist` PASS；`C3_path_b` 深度 3（Part → 容器 → B），`tool_type="element"` |
+| `tool_type` 改动不使 set 模式回归 | 已证实 | 重新渲染的 set 模式 14 个 Host 文件与改动前逐字相同；4 个 set 基线包重跑仍 11/11 PASS |
 | `ObjectSpecsModelerUUID.lib` 是必要依赖 | 待验证 | 静态库留在链接行不等于 `.obj` 被拉入 |
-| 合并 DICO 能让 `QueryInterface` 加载 A、B DLL | 已证实（间接） | C1 中 A/B 均实例化成功，说明接口定位生效；但未单独隔离验证每条记录 |
-| 保存、重开、修改、删除隔离 | 待验证 | C2/C3 命令未实现，仅 C1 已跑 |
+| 合并 DICO 能让 `QueryInterface` 加载 A、B DLL | 已证实（间接） | `EntryPkg` 的 A/B 均实例化成功；未单独隔离验证每条 DICO 记录 |
+| 保存、重开、修改、删除隔离 | 已证实 | `EntryPkg` 的 C2×2 与 C3×8 在 R28 实机 PASS；删除 A、删除 B 使用独立副本 |
+| 观察命令只读、不写 verdict | 已证实 | `PackageObserveCmd` 仅读取规格树；PASS/FAIL 由 `package_c2_evidence.py` 结合宏 trace 判定 |
+| 同一进程内两条命令报告同一进程身份 | 已证实 | `PackageEvidence.cpp` 单一编译单元 + `GetCurrentProcessId()`；`C2_*` 证据用 `process_id` 而非 `session_id` |
 | 非实体 A 模式 | 未定义 | 不得用实体 Build 结果代替 |
 
 ## 11. 将来的实施顺序

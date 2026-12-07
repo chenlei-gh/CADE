@@ -40,7 +40,15 @@ private:
 
     // Mount steps.
     HRESULT MountA(const CATISpecObject_var& spFeature, const CATISpecObject_var& spPart);
+/*CADE:SET*/
     HRESULT MountB(const CATISpecObject_var& spTool, const CATISpecObject_var& spPart);
+/*CADE:ELEMENT*/
+    // R28 cannot append a MechanicalElement StartUp to the Part root, so B
+    // hangs under a MechanicalSet container the Host creates first.
+    CATISpecObject_var InstantiateBContainer(CATIContainer* piPrtContainer);
+    HRESULT MountB(const CATISpecObject_var& spTool, const CATISpecObject_var& spPart,
+                   const CATISpecObject_var& spContainer);
+/*CADE:END*/
 
     // Counts A and B in the tree after creation and writes C1_coexist.json.
     void WriteC1Evidence(const CATISpecObject_var& spPart);

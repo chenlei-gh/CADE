@@ -38,9 +38,7 @@ def test(name, fn):
 
 def test_list_supported_mount_modes():
     modes = list_supported_mount_modes()
-    assert "partbody" in modes
-    assert "part" in modes
-    assert len(modes) == 2
+    assert modes == ["partbody", "part", "package"]
 
 
 def test_route_mode_a_partbody():
@@ -127,6 +125,66 @@ def test_coexistence_in_single_workspace():
         assert (ws / "CAAToolsFw.edu" / "CNext" / "resources" / "graphic" / "CAASettingsCatalog.osm").is_file()
 
 
+def test_package_route_dry_run_and_write():
+    # Windows treats "/mock" as "D:\\mock", which may already exist, so a
+    # disposable directory is the only reliable "dry-run wrote nothing" proof.
+    with tempfile.TemporaryDirectory() as dry_root:
+        dry = generate_custom_tool(
+            workspace_dir=dry_root,
+            name="EntryPkg",
+            mount_mode="package",
+            dry_run=True,
+        )
+        assert dry["ok"] is True
+        assert dry["mount_mode"] == "package"
+        assert dry["generated_by_cade"] is True
+        assert dry["mount_mode_registered"] is True
+        assert dry["framework_e5"] == "NOT_EVALUATED"
+        assert dry["proves_runtime"] is False
+        assert dry["framework_name"] == "EntryPkgFw.edu"
+        assert dry["modules"] == {
+            "A": "EntryPkgAMod.m",
+            "B": "EntryPkgBMod.m",
+            "Host": "EntryPkgHostMod.m",
+        }
+        assert all(Path(path).is_absolute() for path in dry["files_generated"])
+        assert not (Path(dry_root) / "EntryPkgFw.edu").exists()
+
+    try:
+        generate_custom_tool(
+            "/mock", "EntryPkg", mount_mode="package", include_probe=True, dry_run=True,
+        )
+        assert False, "package must reject include_probe"
+    except ValueError as exc:
+        assert "include_probe" in str(exc)
+
+    try:
+        generate_custom_tool(
+            "/mock", "EntryPkg", mount_mode="package",
+            framework_name="OtherFw", dry_run=True,
+        )
+        assert False, "package must reject an explicit framework"
+    except ValueError as exc:
+        assert "framework_name" in str(exc)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        written = generate_custom_tool(
+            workspace_dir=tmpdir,
+            name="EntryPkg",
+            mount_mode="package",
+            framework_name="MyFramework",
+            module_name="MyModule.m",
+        )
+        assert written["mount_mode_registered"] is True
+        assert written["framework_e5"] == "NOT_EVALUATED"
+        assert written["proves_runtime"] is False
+        fw = Path(tmpdir) / "EntryPkgFw.edu"
+        assert (fw / "EntryPkgAMod.m" / "Imakefile.mk").is_file()
+        assert (fw / "EntryPkgBMod.m" / "Imakefile.mk").is_file()
+        assert (fw / "EntryPkgHostMod.m" / "Imakefile.mk").is_file()
+        assert all(Path(path).is_absolute() for path in written["files_generated"])
+
+
 def main():
     print("Running test_mount_selector...")
     test("List supported mount modes", test_list_supported_mount_modes)
@@ -134,6 +192,7 @@ def main():
     test("Route to Mode B (part)", test_route_mode_b_part)
     test("Strict rejection of unspecified or invalid modes", test_strict_rejection_of_unspecified_or_invalid_modes)
     test("Coexistence of Mode A & B in single workspace", test_coexistence_in_single_workspace)
+    test("Registered package route without runtime claim", test_package_route_dry_run_and_write)
 
     print(f"\nMount Selector Facade: {passed}/{total} tests passed.")
     return passed == total

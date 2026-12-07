@@ -5,3 +5,15 @@
 {{PKG}}CreateCmdHdr.Title = "{{PKG}} Create A and B";
 {{PKG}}CreateCmdHdr.Help = "Creates one PartBody feature and one Part-root tool object";
 {{PKG}}CreateCmdHdr.ShortHelp = "Create A and B";
+{{PKG}}ObserveCmdHdr.Title = "{{PKG}} Observe A and B";
+{{PKG}}ObserveCmdHdr.Help = "Counts the A feature and the B tool object without changing anything";
+{{PKG}}ObserveCmdHdr.ShortHelp = "Observe A and B";
+{{PKG}}InspectCmdHdr.Title = "{{PKG}} Inspect A and B";
+{{PKG}}InspectCmdHdr.Help = "Identifies the A feature and the B tool object and builds a path to each";
+{{PKG}}InspectCmdHdr.ShortHelp = "Inspect A and B";
+{{PKG}}ModifyCmdHdr.Title = "{{PKG}} Modify one object";
+{{PKG}}ModifyCmdHdr.Help = "Changes one attribute of the A feature or the B tool object and reads it back";
+{{PKG}}ModifyCmdHdr.ShortHelp = "Modify one object";
+{{PKG}}DeleteCmdHdr.Title = "{{PKG}} Delete one object";
+{{PKG}}DeleteCmdHdr.Help = "Removes the A feature or the B tool object and re-counts the tree";
+{{PKG}}DeleteCmdHdr.ShortHelp = "Delete one object";
