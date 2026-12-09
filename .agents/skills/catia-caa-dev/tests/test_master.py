@@ -236,14 +236,25 @@ def run(quick: bool = False):
 
         print(f"\n  [{label}]", end="", flush=True)
 
-        # Shared CNEXT: start once before first CNEXT-dependent suite
+        # Shared CNEXT: start once before first CNEXT-dependent suite.
+        # Only ever start into an empty slot. start_catia_runtime() stops any
+        # CNEXT it finds, so calling it while the user has a session open would
+        # close that session (and its unsaved work) just to run tests. Skip the
+        # pre-start instead: the suites in NEEDS_CNEXT tolerate a missing
+        # instance, and the one that really drives CATIA (test_build_and_run)
+        # manages its own lifecycle and is only reached with
+        # --allow-catia-lifecycle.
         if not cnext_started and label in NEEDS_CNEXT and not quick:
             try:
                 sys.path.insert(0, str(SKILL_ROOT / "skills"))
-                from run import start_catia_runtime
-                r = start_catia_runtime()
-                if r.get("status") in ("started", "launching"):
-                    cnext_started = True
+                from run import check_process_running, start_catia_runtime
+                if check_process_running("CNEXT.exe"):
+                    print("\n  [INFO] CATIA already running — not pre-starting a "
+                          "shared instance (would close the existing session)")
+                else:
+                    r = start_catia_runtime()
+                    if r.get("status") in ("started", "launching"):
+                        cnext_started = True
             except Exception:
                 pass
 
