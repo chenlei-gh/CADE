@@ -57,8 +57,10 @@ capabilities:
       - 更新agent工作区
     bindings:
       cli: sh ../../../sync_agents.sh
-    note: 路径相对 skill 根解析后为 DevTools 根/sync_agents.sh（在 CADE repo 之外）；
-          人机惯例是从 DevTools 根执行 sh sync_agents.sh，等效
+    note: 路径相对 skill 根解析后为 CADE repo 根/sync_agents.sh（catia-caa-dev 上三层
+          即 .agents/skills/catia-caa-dev → CADE 根，脚本在 repo 根而非 DevTools 根）；
+          人机惯例是从 CADE repo 根执行 sh sync_agents.sh，等效。
+          目标 D:\Vault\FSWorkspaces\.agents 是只读影子副本，/MIR 会删除 DST 独有文件
 
   # ── build ─────────────────────────────────────────────
   - name: build_workspace
