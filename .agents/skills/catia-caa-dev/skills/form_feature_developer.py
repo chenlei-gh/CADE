@@ -62,6 +62,271 @@ def _escape_cpp_str(val: Any) -> str:
     return escape_cpp_str(val)
 
 
+def _build_parameter_code(params: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Turn a parameter list into the code fragments every template needs.
+
+    Single source of truth for parameter handling. Both the public generator
+    and the package orchestration path call this, so the two can never drift.
+
+    Each parameter may set ``panel_visible`` (default True):
+
+    * True  - the catalog declares ``specobject`` and the value is a real
+      CATICkeParm created through CATICkeParmFactory, so the CATIA parameter
+      panel and F(x) can edit it. Reads go through
+      GetSpecObject -> CATICkeParm -> Value()->AsXxx().
+    * False - the catalog declares the native OSM type (double / int / string)
+      and the value is read and written with GetXxx / SetXxx. Cheaper, but the
+      parameter panel will not show it.
+
+    ``#in`` is emitted in both cases: it controls update propagation, not panel
+    visibility. With ``#out`` a value change does not mark the host feature for
+    update and CATIBuild::Build is never dispatched.
+    """
+    osm_attrs: List[str] = []
+    param_members: List[str] = []
+    read_params: List[str] = []
+    init_attrs: List[str] = []
+    apply_edit_attrs: List[str] = []
+    parm_attr_entries: List[str] = []
+    edit_param_members: List[str] = []
+    edit_param_init: List[str] = []
+
+    for p in params:
+        p_name = _sanitize_name(p["name"])
+        p_type = p.get("type", "double")
+        p_def = p.get("default", 0.0)
+        panel_visible = bool(p.get("panel_visible", True))
+
+        if p_type not in ("double", "int", "string"):
+            raise ValueError(f"Unsupported parameter type '{p_type}' for '{p_name}'.")
+
+        # C++ type of the parameter, in the Algorithm struct and in the command.
+        if p_type == "double":
+            cpp_type = "double"
+            fallback = f"{float(p_def)}"
+        elif p_type == "int":
+            cpp_type = "int"
+            fallback = f"{int(p_def)}"
+        else:
+            cpp_type = "CATUnicodeString"
+            fallback = f'CATUnicodeString("{_escape_cpp_str(p_def)}")'
+
+        param_members.append(f"  {cpp_type} {p_name};")
+        # Edit-mode working copy. Populated from the feature when the command
+        # starts in edit mode, modified by the editing UI, then written back.
+        edit_param_members.append(f"  {cpp_type} m_{p_name};")
+
+        # ----------------------------------------------------------------
+        # Catalog declaration
+        # ----------------------------------------------------------------
+        if panel_visible:
+            osm_attrs.append(f"      specobject `{p_name}` #in")
+            parm_attr_entries.append(f'    "{p_name}",')
+        else:
+            osm_attrs.append(f"      {p_type} `{p_name}` #in")
+
+        # ----------------------------------------------------------------
+        # Read (BuildShape)
+        #
+        # GetInteger / GetDouble / GetString on a specobject attribute throws
+        # or returns garbage, so a panel-visible attribute is always read
+        # through GetSpecObject -> CATICkeParm -> Value()->AsXxx().
+        #
+        # Unit note: CATICkeInst::AsReal() returns SI units (metres) while the
+        # Algorithm parameters are authored in millimetres, hence * 1000.0.
+        # CATICkeInst exposes AsInteger / AsReal / AsString only; there is no
+        # AsDouble and no GetString on that interface.
+        # ----------------------------------------------------------------
+        if not panel_visible:
+            native_get = {"double": "GetDouble", "int": "GetInteger", "string": "GetString"}[p_type]
+            read_params.append(
+                f"    {{\n"
+                f"      CATISpecAttrKey* pKey = piSpecAttrAccessOnThis->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        params.{p_name} = piSpecAttrAccessOnThis->{native_get}(pKey);\n"
+                f"        pKey->Release(); pKey = NULL;\n"
+                f"      }} else {{\n"
+                f"        params.{p_name} = {fallback};\n"
+                f"      }}\n"
+                f"    }}"
+            )
+        else:
+            as_expr = {
+                "double": "spVal->AsReal() * 1000.0",
+                "int": "spVal->AsInteger()",
+                "string": "spVal->AsString()",
+            }[p_type]
+            read_params.append(
+                f"    {{\n"
+                f"      CATISpecAttrKey* pKey = piSpecAttrAccessOnThis->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        CATISpecObject_var spSpec = piSpecAttrAccessOnThis->GetSpecObject(pKey);\n"
+                f"        pKey->Release(); pKey = NULL;\n"
+                f"        CATICkeParm_var spParm = spSpec;\n"
+                f"        if (NULL_var != spParm) {{\n"
+                f"          CATICkeInst_var spVal = spParm->Value();\n"
+                f"          if (NULL_var != spVal) {{\n"
+                f"            params.{p_name} = {as_expr};\n"
+                f"          }} else {{\n"
+                f"            params.{p_name} = {fallback};\n"
+                f"          }}\n"
+                f"        }} else {{\n"
+                f"          params.{p_name} = {fallback};\n"
+                f"        }}\n"
+                f"      }} else {{\n"
+                f"        params.{p_name} = {fallback};\n"
+                f"      }}\n"
+                f"    }}"
+            )
+
+        # ----------------------------------------------------------------
+        # Initial value on creation (CreateCmd)
+        #
+        # CATICkeParmFactory::CreateLength takes MKS (metres); the declared
+        # default is authored in millimetres.
+        # ----------------------------------------------------------------
+        if not panel_visible:
+            native_set = {"double": "SetDouble", "int": "SetInteger", "string": "SetString"}[p_type]
+            init_attrs.append(
+                f"    {{\n"
+                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        piAttrAccess->{native_set}(pKey, {fallback});\n"
+                f"        pKey->Release(); pKey = NULL;\n"
+                f"      }}\n"
+                f"    }}"
+            )
+        else:
+            if p_type == "double":
+                factory, value_expr = "CreateLength", f"{float(p_def)} / 1000.0"
+            elif p_type == "int":
+                factory, value_expr = "CreateInteger", f"{int(p_def)}"
+            else:
+                factory, value_expr = "CreateString", fallback
+            init_attrs.append(
+                f"    {{\n"
+                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"      if (pKey) {{\n"
+                f"        CATICkeParm_var spParm = spParmFactory->{factory}(CATUnicodeString(\"{p_name}\"), {value_expr});\n"
+                f"        if (NULL_var != spParm) {{\n"
+                f"          piAttrAccess->SetSpecObject(pKey, CATISpecObject_var(spParm));\n"
+                f"        }}\n"
+                f"        pKey->Release(); pKey = NULL;\n"
+                f"      }}\n"
+                f"    }}"
+            )
+
+        # ----------------------------------------------------------------
+        # Edit mode: load the current value into the working copy
+        # ----------------------------------------------------------------
+        if not panel_visible:
+            native_get = {"double": "GetDouble", "int": "GetInteger", "string": "GetString"}[p_type]
+            edit_param_init.append(
+                f"  {{\n"
+                f"    CATISpecAttrKey* pKey = spEditAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"    if (pKey != NULL) {{\n"
+                f"      m_{p_name} = spEditAttrAccess->{native_get}(pKey);\n"
+                f"      pKey->Release(); pKey = NULL;\n"
+                f"    }}\n"
+                f"  }}"
+            )
+        else:
+            as_expr = {
+                "double": "spVal->AsReal() * 1000.0",
+                "int": "spVal->AsInteger()",
+                "string": "spVal->AsString()",
+            }[p_type]
+            edit_param_init.append(
+                f"  {{\n"
+                f"    CATISpecAttrKey* pKey = spEditAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"    if (pKey != NULL) {{\n"
+                f"      CATISpecObject_var spSpec = spEditAttrAccess->GetSpecObject(pKey);\n"
+                f"      pKey->Release(); pKey = NULL;\n"
+                f"      CATICkeParm_var spParm = spSpec;\n"
+                f"      if (NULL_var != spParm) {{\n"
+                f"        CATICkeInst_var spVal = spParm->Value();\n"
+                f"        if (NULL_var != spVal) m_{p_name} = {as_expr};\n"
+                f"      }}\n"
+                f"    }}\n"
+                f"  }}"
+            )
+
+        # ----------------------------------------------------------------
+        # Edit write-back (CreateCmd::ApplyEditToFeature)
+        #
+        # The value written is always the working copy m_<name>, never the
+        # declared default: writing the default would reset a value the user
+        # changed in the tree every time the feature is double-clicked.
+        #
+        # SetInteger / SetDouble on a specobject attribute throws. The throw is
+        # swallowed by the enclosing CATTry, which aborts every following
+        # assignment and the final Update(). Each write is therefore wrapped on
+        # its own.
+        # ----------------------------------------------------------------
+        if not panel_visible:
+            native_set = {"double": "SetDouble", "int": "SetInteger", "string": "SetString"}[p_type]
+            apply_edit_attrs.append(
+                f"  {{\n"
+                f"    CATISpecAttrKey* pKey = spAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"    if (pKey != NULL) {{\n"
+                f"      CATTry\n"
+                f"      {{\n"
+                f"        spAttrAccess->{native_set}(pKey, m_{p_name});\n"
+                f"      }}\n"
+                f"      CATCatch(CATError, err)\n"
+                f"      {{\n"
+                f"        if (err) ::Flush(err);\n"
+                f"      }}\n"
+                f"      CATEndTry\n"
+                f"      pKey->Release(); pKey = NULL;\n"
+                f"    }}\n"
+                f"  }}"
+            )
+        else:
+            # Valuate takes MKS for a length parameter; m_<name> is in mm.
+            valuate_arg = f"m_{p_name} / 1000.0" if p_type == "double" else f"m_{p_name}"
+            apply_edit_attrs.append(
+                f"  {{\n"
+                f"    CATISpecAttrKey* pKey = spAttrAccess->GetAttrKey(\"{p_name}\");\n"
+                f"    if (pKey != NULL) {{\n"
+                f"      CATISpecObject_var spSpec = spAttrAccess->GetSpecObject(pKey);\n"
+                f"      CATICkeParm_var spParm = spSpec;\n"
+                f"      if (NULL_var != spParm) {{\n"
+                f"        CATTry\n"
+                f"        {{\n"
+                f"          spParm->Valuate({valuate_arg});\n"
+                f"        }}\n"
+                f"        CATCatch(CATError, err)\n"
+                f"        {{\n"
+                f"          if (err) ::Flush(err);\n"
+                f"        }}\n"
+                f"        CATEndTry\n"
+                f"      }}\n"
+                f"      pKey->Release(); pKey = NULL;\n"
+                f"    }}\n"
+                f"  }}"
+            )
+
+    return {
+        "osm_attrs": osm_attrs,
+        "param_members": param_members,
+        "read_params": read_params,
+        "init_attrs": init_attrs,
+        "apply_edit_attrs": apply_edit_attrs,
+        "parm_attr_entries": parm_attr_entries,
+        "edit_param_members": edit_param_members,
+        "edit_param_init": edit_param_init,
+    }
+
+
+def _default_parameters() -> List[Dict[str, Any]]:
+    return [
+        {"name": "Length", "type": "double", "default": 10.0, "comment": "Feature length in mm"},
+        {"name": "Width", "type": "double", "default": 20.0, "comment": "Feature width in mm"},
+        {"name": "Height", "type": "double", "default": 5.0, "comment": "Feature height in mm"},
+    ]
+
+
 def render_form_feature_files(
     feature_name: str,
     framework_name: Optional[str] = None,
@@ -116,94 +381,8 @@ def _compose_form_feature(
         )
     polarity = _BOOLEAN_TO_POLARITY[boolean_type]
 
-    params = parameters or [
-        {"name": "Length", "type": "double", "default": 10.0, "comment": "Feature length in mm"},
-        {"name": "Width", "type": "double", "default": 20.0, "comment": "Feature width in mm"},
-        {"name": "Height", "type": "double", "default": 5.0, "comment": "Feature height in mm"},
-    ]
-
-    osm_attrs: List[str] = []
-    param_members: List[str] = []
-    read_params: List[str] = []
-    init_attrs: List[str] = []
-
-    for p in params:
-        p_name = _sanitize_name(p["name"])
-        p_type = p.get("type", "double")
-        p_def = p.get("default", 0.0)
-
-        if p_type == "double":
-            osm_attrs.append(f"      double `{p_name}` #in")
-            param_members.append(f"  double {p_name};")
-            read_params.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piSpecAttrAccessOnThis->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        params.{p_name} = piSpecAttrAccessOnThis->GetDouble(pKey);\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }} else {{\n"
-                f"        params.{p_name} = {float(p_def)};\n"
-                f"      }}\n"
-                f"    }}"
-            )
-            init_attrs.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        piAttrAccess->SetDouble(pKey, {float(p_def)});\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }}\n"
-                f"    }}"
-            )
-        elif p_type == "int":
-            osm_attrs.append(f"      int `{p_name}` #in")
-            param_members.append(f"  int {p_name};")
-            read_params.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piSpecAttrAccessOnThis->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        params.{p_name} = piSpecAttrAccessOnThis->GetInteger(pKey);\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }} else {{\n"
-                f"        params.{p_name} = {int(p_def)};\n"
-                f"      }}\n"
-                f"    }}"
-            )
-            init_attrs.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        piAttrAccess->SetInteger(pKey, {int(p_def)});\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }}\n"
-                f"    }}"
-            )
-        elif p_type == "string":
-            escaped_def = _escape_cpp_str(p_def)
-            osm_attrs.append(f"      string `{p_name}` #in")
-            param_members.append(f"  CATUnicodeString {p_name};")
-            read_params.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piSpecAttrAccessOnThis->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        params.{p_name} = piSpecAttrAccessOnThis->GetString(pKey);\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }} else {{\n"
-                f"        params.{p_name} = CATUnicodeString(\"{escaped_def}\");\n"
-                f"      }}\n"
-                f"    }}"
-            )
-            init_attrs.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        piAttrAccess->SetString(pKey, CATUnicodeString(\"{escaped_def}\"));\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }}\n"
-                f"    }}"
-            )
-        else:
-            raise ValueError(f"Unsupported parameter type '{p_type}' for '{p_name}'.")
+    params = parameters or _default_parameters()
+    code = _build_parameter_code(params)
 
     mod_pure_name = mod_name[:-2] if mod_name.endswith(".m") else mod_name
     files = _render_form_feature_files(
@@ -215,10 +394,14 @@ def _compose_form_feature(
         cid=cid,
         boolean_type=boolean_type,
         polarity=polarity,
-        str_osm_attrs="\n".join(osm_attrs),
-        str_param_members="\n".join(param_members),
-        str_read_params="\n".join(read_params),
-        str_init_attrs="\n".join(init_attrs),
+        str_osm_attrs="\n".join(code["osm_attrs"]),
+        str_param_members="\n".join(code["param_members"]),
+        str_read_params="\n".join(code["read_params"]),
+        str_init_attrs="\n".join(code["init_attrs"]),
+        str_apply_edit_attrs="\n".join(code["apply_edit_attrs"]),
+        str_parm_attr_entries="\n".join(code["parm_attr_entries"]),
+        str_edit_param_members="\n".join(code["edit_param_members"]),
+        str_load_edited_values="\n".join(code["edit_param_init"]),
         include_probe=include_probe,
     )
     return {
@@ -233,6 +416,8 @@ def _compose_form_feature(
             "CATIBuild",
             "CATIBuildShape",
             "CATIShapeFeatureProperties",
+            "CATIParmPublisher",
+            "CATIEdit",
         ],
     }
 
@@ -250,6 +435,10 @@ def _render_form_feature_files(
     str_param_members: str,
     str_read_params: str,
     str_init_attrs: str,
+    str_apply_edit_attrs: str,
+    str_parm_attr_entries: str,
+    str_edit_param_members: str,
+    str_load_edited_values: str,
     include_probe: bool,
 ) -> Dict[str, str]:
     files_to_generate: Dict[str, str] = {}
@@ -329,7 +518,10 @@ def _render_form_feature_files(
     files_to_generate[f"{fw_name}/{mod_name}/src/{feature_name}Properties.cpp"] = prop_cpp
 
     cmd_h_tpl = _read_template("FormFeatureCreateCmd.h.tpl")
-    cmd_h = cmd_h_tpl.replace("{{FEATURE_NAME}}", feature_name)
+    cmd_h = (
+        cmd_h_tpl.replace("{{FEATURE_NAME}}", feature_name)
+        .replace("{{CMD_EDIT_PARAM_MEMBERS}}", str_edit_param_members)
+    )
     files_to_generate[f"{fw_name}/{mod_name}/LocalInterfaces/{feature_name}CreateCmd.h"] = cmd_h
 
     cmd_cpp_tpl = _read_template("FormFeatureCreateCmd.cpp.tpl")
@@ -338,8 +530,37 @@ def _render_form_feature_files(
         .replace("{{CATALOG_NAME}}", cat_name)
         .replace("{{CLIENT_ID}}", _escape_cpp_str(cid))
         .replace("{{CMD_INIT_FEATURE_ATTRS}}", str_init_attrs)
+        .replace("{{CMD_APPLY_EDIT_ATTRS}}", str_apply_edit_attrs)
+        .replace("{{CMD_LOAD_EDITED_VALUES}}", str_load_edited_values)
     )
     files_to_generate[f"{fw_name}/{mod_name}/src/{feature_name}CreateCmd.cpp"] = cmd_cpp
+
+    # ------------------------------------------------------------------------
+    # CATIParmPublisher: makes the parameters visible in the parameter panel
+    # and in F(x). Without it the panel stays empty even when every attribute
+    # holds a valid CATICkeParm.
+    # ------------------------------------------------------------------------
+    pp_h_tpl = _read_template("FormFeatureParmPublisher.h.tpl")
+    pp_h = pp_h_tpl.replace("{{FEATURE_NAME}}", feature_name)
+    files_to_generate[f"{fw_name}/{mod_name}/LocalInterfaces/{feature_name}ParmPublisher.h"] = pp_h
+
+    pp_cpp_tpl = _read_template("FormFeatureParmPublisher.cpp.tpl")
+    pp_cpp = (
+        pp_cpp_tpl.replace("{{FEATURE_NAME}}", feature_name)
+        .replace("{{PARM_ATTR_ENTRIES}}", str_parm_attr_entries)
+    )
+    files_to_generate[f"{fw_name}/{mod_name}/src/{feature_name}ParmPublisher.cpp"] = pp_cpp
+
+    # ------------------------------------------------------------------------
+    # CATIEdit: double-click on the tree node reopens the command in edit mode.
+    # ------------------------------------------------------------------------
+    edit_h_tpl = _read_template("FormFeatureEdit.h.tpl")
+    edit_h = edit_h_tpl.replace("{{FEATURE_NAME}}", feature_name)
+    files_to_generate[f"{fw_name}/{mod_name}/LocalInterfaces/{feature_name}Edit.h"] = edit_h
+
+    edit_cpp_tpl = _read_template("FormFeatureEdit.cpp.tpl")
+    edit_cpp = edit_cpp_tpl.replace("{{FEATURE_NAME}}", feature_name)
+    files_to_generate[f"{fw_name}/{mod_name}/src/{feature_name}Edit.cpp"] = edit_cpp
 
     if include_probe:
         probe_tpl = _read_template("FormFeatureProbe.cpp.tpl")
@@ -395,100 +616,20 @@ def generate_form_feature(
         )
     polarity = _BOOLEAN_TO_POLARITY[boolean_type]
 
-    params = parameters or [
-        {"name": "Length", "type": "double", "default": 10.0, "comment": "Feature length in mm"},
-        {"name": "Width", "type": "double", "default": 20.0, "comment": "Feature width in mm"},
-        {"name": "Height", "type": "double", "default": 5.0, "comment": "Feature height in mm"},
-    ]
+    params = parameters or _default_parameters()
 
-    # Generate parameter code snippets (B28 OSM forbids inline default literals; defaults set via CATISpecAttrAccess)
-    osm_attrs: List[str] = []
-    param_members: List[str] = []
-    read_params: List[str] = []
-    init_attrs: List[str] = []
+    # B28 OSM forbids inline default literals; defaults are applied through
+    # CATISpecAttrAccess / CATICkeParmFactory.
+    code = _build_parameter_code(params)
 
-    for p in params:
-        p_name = _sanitize_name(p["name"])
-        p_type = p.get("type", "double")
-        p_def = p.get("default", 0.0)
-
-        if p_type == "double":
-            osm_attrs.append(f"      double `{p_name}` #in")
-            param_members.append(f"  double {p_name};")
-            read_params.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piSpecAttrAccessOnThis->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        params.{p_name} = piSpecAttrAccessOnThis->GetDouble(pKey);\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }} else {{\n"
-                f"        params.{p_name} = {float(p_def)};\n"
-                f"      }}\n"
-                f"    }}"
-            )
-            init_attrs.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        piAttrAccess->SetDouble(pKey, {float(p_def)});\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }}\n"
-                f"    }}"
-            )
-        elif p_type == "int":
-            osm_attrs.append(f"      int `{p_name}` #in")
-            param_members.append(f"  int {p_name};")
-            read_params.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piSpecAttrAccessOnThis->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        params.{p_name} = piSpecAttrAccessOnThis->GetInteger(pKey);\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }} else {{\n"
-                f"        params.{p_name} = {int(p_def)};\n"
-                f"      }}\n"
-                f"    }}"
-            )
-            init_attrs.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        piAttrAccess->SetInteger(pKey, {int(p_def)});\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }}\n"
-                f"    }}"
-            )
-        elif p_type == "string":
-            escaped_def = _escape_cpp_str(p_def)
-            osm_attrs.append(f"      string `{p_name}` #in")
-            param_members.append(f"  CATUnicodeString {p_name};")
-            read_params.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piSpecAttrAccessOnThis->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        params.{p_name} = piSpecAttrAccessOnThis->GetString(pKey);\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }} else {{\n"
-                f"        params.{p_name} = CATUnicodeString(\"{escaped_def}\");\n"
-                f"      }}\n"
-                f"    }}"
-            )
-            init_attrs.append(
-                f"    {{\n"
-                f"      CATISpecAttrKey* pKey = piAttrAccess->GetAttrKey(\"{p_name}\");\n"
-                f"      if (pKey) {{\n"
-                f"        piAttrAccess->SetString(pKey, CATUnicodeString(\"{escaped_def}\"));\n"
-                f"        pKey->Release(); pKey = NULL;\n"
-                f"      }}\n"
-                f"    }}"
-            )
-        else:
-            raise ValueError(f"Unsupported parameter type '{p_type}' for '{p_name}'.")
-
-    str_osm_attrs = "\n".join(osm_attrs)
-    str_param_members = "\n".join(param_members)
-    str_read_params = "\n".join(read_params)
-    str_init_attrs = "\n".join(init_attrs)
+    str_osm_attrs = "\n".join(code["osm_attrs"])
+    str_param_members = "\n".join(code["param_members"])
+    str_read_params = "\n".join(code["read_params"])
+    str_init_attrs = "\n".join(code["init_attrs"])
+    str_apply_edit_attrs = "\n".join(code["apply_edit_attrs"])
+    str_parm_attr_entries = "\n".join(code["parm_attr_entries"])
+    str_edit_param_members = "\n".join(code["edit_param_members"])
+    str_load_edited_values = "\n".join(code["edit_param_init"])
 
     mod_pure_name = mod_name[:-2] if mod_name.endswith(".m") else mod_name
 
@@ -505,6 +646,10 @@ def generate_form_feature(
         str_param_members=str_param_members,
         str_read_params=str_read_params,
         str_init_attrs=str_init_attrs,
+        str_apply_edit_attrs=str_apply_edit_attrs,
+        str_parm_attr_entries=str_parm_attr_entries,
+        str_edit_param_members=str_edit_param_members,
+        str_load_edited_values=str_load_edited_values,
         include_probe=include_probe,
     )
 
@@ -532,6 +677,8 @@ def generate_form_feature(
             "CATIBuild",
             "CATIBuildShape",
             "CATIShapeFeatureProperties",
+            "CATIParmPublisher",
+            "CATIEdit",
         ],
         "files_generated": generated_paths,
         "files_count": len(generated_paths),

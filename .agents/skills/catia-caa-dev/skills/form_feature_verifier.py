@@ -132,6 +132,11 @@ def evaluate_mode_a_form_feature(
         "T7_param_update": {"status": "NOT_EVALUATED", "evidence": "NONE", "details": "Parametric update recomputation"},
         "T8_persist_restore": {"status": "NOT_EVALUATED", "evidence": "NONE", "details": "Save/Close/Reopen restoration"},
         "T9_downstream_consume": {"status": "NOT_EVALUATED", "evidence": "NONE", "details": "Downstream native feature consumption"},
+        # Parameter-panel exposure. Kept out of the T1-T9 gate because a feature
+        # can be a fully valid solid while its parameters stay invisible in the
+        # panel; that was a real defect that no existing item detected.
+        "P1_parm_panel": {"status": "NOT_EVALUATED", "evidence": "NONE", "details": "CATIParmPublisher exposure of editable CATICkeParm parameters"},
+        "P2_double_click_edit": {"status": "NOT_EVALUATED", "evidence": "NONE", "details": "CATIEdit double-click reopens the command in edit mode"},
     }
 
     if not data:
@@ -175,6 +180,51 @@ def evaluate_mode_a_form_feature(
             "evidence": ev,
             "details": det,
         }
+
+    # Map P1 / P2 (parameter panel and double-click edit)
+    #
+    # P1 reads the probe payload directly instead of a status flag: it asserts
+    # that CATIParmPublisher is reachable, that it publishes at least one
+    # child, and that at least one child answers CATICkeParm. A payload that
+    # omits the block stays NOT_EVALUATED; it is never promoted to PASS.
+    p1 = mode_a.get("P1_parm_panel")
+    if isinstance(p1, dict):
+        qi = p1.get("publisher_qi", False)
+        n_children = p1.get("all_children_count", 0)
+        n_cke = p1.get("cke_parm_count", 0)
+        try:
+            n_children = int(n_children)
+        except (TypeError, ValueError):
+            n_children = 0
+        try:
+            n_cke = int(n_cke)
+        except (TypeError, ValueError):
+            n_cke = 0
+        p1_problems: List[str] = []
+        if not qi:
+            p1_problems.append("CATIParmPublisher not queryable")
+        if n_children <= 0:
+            p1_problems.append("GetAllChildren returned no parameter")
+        if n_cke <= 0:
+            p1_problems.append("no published child answers CATICkeParm")
+        results["P1_parm_panel"] = {
+            "status": "PASS" if not p1_problems else "FAIL",
+            "evidence": EvidenceLevel.E4_RUNTIME,
+            "details": p1.get("details", "") or "; ".join(p1_problems),
+        }
+        if p1_problems:
+            violations.append("PARM_PANEL_FAILURE: " + "; ".join(p1_problems))
+
+    p2 = mode_a.get("P2_double_click_edit")
+    if isinstance(p2, dict):
+        p2_st = p2.get("status", "NOT_EVALUATED")
+        results["P2_double_click_edit"] = {
+            "status": p2_st,
+            "evidence": EvidenceLevel.E4_RUNTIME if p2_st == "PASS" else "NONE",
+            "details": p2.get("details", ""),
+        }
+        if p2_st == "FAIL":
+            violations.append("EDIT_FAILURE: double-click edit did not work.")
 
     # Zero-Substitute Enforcement:
     # If T1 passed but T5 failed, flag hard violation

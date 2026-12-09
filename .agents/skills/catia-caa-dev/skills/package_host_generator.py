@@ -391,6 +391,8 @@ def check_host_integrity(
     a_module: str,
     b_module: str,
     dico_record_count: int,
+    expected_a_records: int = 3,
+    expected_b_records: int = 1,
     supported_mount_modes: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Pre-compile integrity checks from the frozen design, section 7.3.
@@ -574,10 +576,21 @@ def check_host_integrity(
         "PRESENT" if host["uuid_static_library_present"] else "ABSENT"
     )
 
-    # 6. Dictionary has exactly the five frozen records. A command header is
-    # not a CAA implementation object, so the observer adds no record.
-    if dico_record_count != 5:
-        raise ValueError(f"integrity: dictionary has {dico_record_count} records, expected 5")
+    # 6. Dictionary record count matches what A and B declare plus the single
+    # Host Addin record. A command header is not a CAA implementation object,
+    # so the observer adds no record.
+    #
+    # The expected total is derived from the A and B dictionaries instead of a
+    # frozen literal: adding an interface to the Mode A template (for example
+    # CATIParmPublisher and CATIEdit) legitimately changes the A record count,
+    # and a hard-coded number would turn that into a false integrity failure.
+    expected_dico_records = expected_a_records + expected_b_records + 1
+    if dico_record_count != expected_dico_records:
+        raise ValueError(
+            f"integrity: dictionary has {dico_record_count} records, "
+            f"expected {expected_dico_records} "
+            f"(A={expected_a_records}, B={expected_b_records}, Host=1)"
+        )
     checks["dico_records"] = "PASS"
 
     # 7. Legacy routes stay registered. package may be appended, never substituted.

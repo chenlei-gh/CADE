@@ -5,3 +5,5 @@
 {{FEATURE_NAME}}    CATIBuild                   lib{{MODULE_NAME}}
 {{FEATURE_NAME}}    CATIBuildShape              lib{{MODULE_NAME}}
 {{FEATURE_NAME}}    CATIShapeFeatureProperties  lib{{MODULE_NAME}}
+{{FEATURE_NAME}}    CATIParmPublisher           lib{{MODULE_NAME}}
+{{FEATURE_NAME}}    CATIEdit                    lib{{MODULE_NAME}}

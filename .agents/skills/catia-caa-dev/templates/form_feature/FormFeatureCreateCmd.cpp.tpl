@@ -14,6 +14,9 @@
 #include "CATIPrtProceduralView.h"
 #include "CATIPrtPart.h"
 #include "CATIBasicTool.h"
+#include "CATICkeParm.h"
+#include "CATICkeInst.h"
+#include "CATICkeParmFactory.h"
 
 // CATIA UI & Document Frameworks
 #include "CATCreateExternalObject.h"
@@ -28,11 +31,30 @@ CATCreateClass({{FEATURE_NAME}}CreateCmd);
 
 {{FEATURE_NAME}}CreateCmd::{{FEATURE_NAME}}CreateCmd()
   : CATStateCommand("{{FEATURE_NAME}}CreateCmd")
+  , _pEditedFeature(NULL)
 {
+}
+
+{{FEATURE_NAME}}CreateCmd::{{FEATURE_NAME}}CreateCmd(CATISpecObject *iFeatureToEdit)
+  : CATStateCommand("{{FEATURE_NAME}}CreateCmd")
+  , _pEditedFeature(iFeatureToEdit)
+{
+  if (_pEditedFeature != NULL)
+  {
+    _pEditedFeature->AddRef();
+    // Load the values currently stored on the feature, so the working copies
+    // start from the real state instead of the catalog defaults.
+    LoadEditedValues();
+  }
 }
 
 {{FEATURE_NAME}}CreateCmd::~{{FEATURE_NAME}}CreateCmd()
 {
+  if (_pEditedFeature)
+  {
+    _pEditedFeature->Release();
+    _pEditedFeature = NULL;
+  }
 }
 
 void {{FEATURE_NAME}}CreateCmd::BuildGraph()
@@ -53,8 +75,65 @@ void {{FEATURE_NAME}}CreateCmd::BuildGraph()
 
 CATBoolean {{FEATURE_NAME}}CreateCmd::ActionCreate(void* iData)
 {
+  // Edit mode (double-click through CATIEdit): never instantiate a new feature.
+  if (_pEditedFeature != NULL)
+  {
+    return ApplyEditToFeature();
+  }
+
   CATISpecObject_var spFeature = InstantiateAndMountInPartBody();
   return (spFeature != NULL_var) ? TRUE : FALSE;
+}
+
+// ----------------------------------------------------------------------------
+// Edit mode: fill the m_<name> working copies from the feature being edited.
+//
+// A panel-visible attribute holds a CATICkeParm, so it is read through
+// GetSpecObject -> CATICkeParm -> Value()->AsXxx(). Reading it with GetDouble /
+// GetInteger / GetString throws or returns garbage.
+//
+// AsReal() returns SI units (metres); the working copies are millimetres.
+// ----------------------------------------------------------------------------
+void {{FEATURE_NAME}}CreateCmd::LoadEditedValues()
+{
+  if (_pEditedFeature == NULL) return;
+
+  CATISpecAttrAccess_var spEditAttrAccess = _pEditedFeature;
+  if (NULL_var == spEditAttrAccess) return;
+
+{{CMD_LOAD_EDITED_VALUES}}
+}
+
+// ----------------------------------------------------------------------------
+// Edit mode: write the parameter values held by the command back into the
+// existing feature and trigger a native Update.
+//
+// Panel-visible attributes are declared `specobject` in the catalog and hold a
+// CATICkeParm. They must be read and written through
+// GetSpecObject -> CATICkeParm -> Valuate. Calling SetInteger / SetDouble on a
+// specobject attribute throws and aborts the whole write-back.
+// ----------------------------------------------------------------------------
+CATBoolean {{FEATURE_NAME}}CreateCmd::ApplyEditToFeature()
+{
+  if (_pEditedFeature == NULL) return FALSE;
+
+  CATISpecAttrAccess_var spAttrAccess = _pEditedFeature;
+  if (NULL_var == spAttrAccess) return FALSE;
+
+{{CMD_APPLY_EDIT_ATTRS}}
+
+  CATTry
+  {
+    _pEditedFeature->Update();
+  }
+  CATCatch(CATError, err)
+  {
+    if (err) ::Flush(err);
+    return FALSE;
+  }
+  CATEndTry
+
+  return TRUE;
 }
 
 CATISpecObject_var {{FEATURE_NAME}}CreateCmd::InstantiateAndMountInPartBody()
@@ -127,16 +206,25 @@ CATISpecObject_var {{FEATURE_NAME}}CreateCmd::InstantiateAndMountInPartBody()
     rc = E_FAIL;
   }
   CATEndTry
-  piPrtContainer->Release();
-  piPrtContainer = NULL;
   if (FAILED(rc) || spFeature == NULL_var)
   {
+    piPrtContainer->Release();
+    piPrtContainer = NULL;
     return spFeature;
   }
 
   // ----------------------------------------------------------------------------
   // Set default parameters
+  //
+  // piPrtContainer is still alive here on purpose: panel-visible attributes are
+  // created through CATICkeParmFactory, which is obtained from the Part
+  // container. Releasing the container before this block would make every
+  // CreateXxx call fail.
   // ----------------------------------------------------------------------------
+  CATICkeParmFactory_var spParmFactory = piPrtContainer;
+  piPrtContainer->Release();
+  piPrtContainer = NULL;
+
   CATISpecAttrAccess* piAttrAccess = NULL;
   rc = spFeature->QueryInterface(IID_CATISpecAttrAccess, (void**)&piAttrAccess);
   if (SUCCEEDED(rc) && piAttrAccess)

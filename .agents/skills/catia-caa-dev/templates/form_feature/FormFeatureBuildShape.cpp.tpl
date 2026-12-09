@@ -10,6 +10,10 @@
 #include "CATISpecObject.h"
 #include "CATISpecAttrAccess.h"
 #include "CATISpecAttrKey.h"
+// Required to read panel-visible (specobject) attributes, whose value is a
+// CATICkeParm: GetSpecObject -> CATICkeParm -> Value() -> CATICkeInst.
+#include "CATICkeParm.h"
+#include "CATICkeInst.h"
 #include "CATIUpdateError.h"
 #include "CATIGeometricalElement.h"
 #include "CATIMfProcReport.h"

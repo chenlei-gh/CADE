@@ -148,9 +148,11 @@ def compose_package_in_memory(
         host_card_text = host_identity_card
         host_dico_text = host_dico
 
+    a_records = parse_dico(rendered_a[a_dico_path], source="A")
+    b_records = parse_dico(rendered_b[b_dico_path], source="B")
     merged_records = merge_dico_records({
-        "A": parse_dico(rendered_a[a_dico_path], source="A"),
-        "B": parse_dico(rendered_b[b_dico_path], source="B"),
+        "A": a_records,
+        "B": b_records,
         "Host": parse_dico(host_dico_text, source="Host"),
     })
     merged_cards = merge_prerequisites({
@@ -204,6 +206,10 @@ def compose_package_in_memory(
             a_module=a_module,
             b_module=b_module,
             dico_record_count=merged_records["count"],
+            # Derived from the rendered A and B dictionaries, so adding an
+            # interface to either template does not break the integrity guard.
+            expected_a_records=len(a_records),
+            expected_b_records=len(b_records),
         )
 
     missing: List[str] = []

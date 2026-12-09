@@ -171,6 +171,84 @@ class TestFormFeatureVerifier(unittest.TestCase):
         self.assertIn("CAADateStampSolidProbe", proc.stdout)
         self.assertIn("InspectModeAFormFeature", proc.stdout)
 
+    @staticmethod
+    def _mode_a_all_pass():
+        return {
+            "T1_tree_node": {"status": "PASS"},
+            "T2_in_partbody": {"status": "PASS"},
+            "T3_input_output": {"status": "PASS"},
+            "T4_build_dispatch": {"status": "PASS"},
+            "T5_real_topology": {"status": "PASS"},
+            "T6_history_chain": {"status": "PASS"},
+            "T7_param_update": {"status": "PASS"},
+            "T8_persist_restore": {"status": "PASS"},
+            "T9_downstream_consume": {"status": "PASS"},
+        }
+
+    def test_08_parm_panel_pass(self):
+        """P1 PASS needs a queryable publisher, children > 0 and a CATICkeParm."""
+        mode_a = self._mode_a_all_pass()
+        mode_a["P1_parm_panel"] = {
+            "publisher_qi": True,
+            "all_children_count": 3,
+            "cke_parm_count": 3,
+            "details": "ok",
+        }
+        mode_a["P2_double_click_edit"] = {"status": "PASS", "details": "ok"}
+        res = evaluate_mode_a_form_feature({"mode_a_form_feature": mode_a})
+        self.assertEqual(res["items"]["P1_parm_panel"]["status"], "PASS")
+        self.assertEqual(res["items"]["P2_double_click_edit"]["status"], "PASS")
+        self.assertEqual(len(res["violations"]), 0)
+        self.assertEqual(res["overall_status"], "PASS")
+
+    def test_09_parm_panel_empty_is_failure(self):
+        """An empty parameter panel must FAIL, not pass silently.
+
+        This is the regression guard for the 2026-12-08 incident: the feature
+        built geometry correctly while the panel showed nothing, and no
+        existing item detected it.
+        """
+        mode_a = self._mode_a_all_pass()
+        mode_a["P1_parm_panel"] = {
+            "publisher_qi": True,
+            "all_children_count": 0,
+            "cke_parm_count": 0,
+        }
+        res = evaluate_mode_a_form_feature({"mode_a_form_feature": mode_a})
+        self.assertEqual(res["items"]["P1_parm_panel"]["status"], "FAIL")
+        self.assertTrue(any("PARM_PANEL_FAILURE" in v for v in res["violations"]))
+        self.assertEqual(res["overall_status"], "FAIL")
+
+    def test_10_parm_panel_missing_publisher_is_failure(self):
+        """Without CATIParmPublisher the panel is empty, so P1 must FAIL."""
+        mode_a = self._mode_a_all_pass()
+        mode_a["P1_parm_panel"] = {
+            "publisher_qi": False,
+            "all_children_count": 0,
+            "cke_parm_count": 0,
+        }
+        res = evaluate_mode_a_form_feature({"mode_a_form_feature": mode_a})
+        self.assertEqual(res["items"]["P1_parm_panel"]["status"], "FAIL")
+        self.assertTrue(
+            any("CATIParmPublisher not queryable" in v for v in res["violations"])
+        )
+
+    def test_11_parm_panel_absent_stays_not_evaluated(self):
+        """A payload without the P1/P2 block must never be promoted to PASS."""
+        res = evaluate_mode_a_form_feature({"mode_a_form_feature": self._mode_a_all_pass()})
+        self.assertEqual(res["items"]["P1_parm_panel"]["status"], "NOT_EVALUATED")
+        self.assertEqual(res["items"]["P2_double_click_edit"]["status"], "NOT_EVALUATED")
+        # An absent block is not a violation: the older probe simply cannot answer.
+        self.assertEqual(len(res["violations"]), 0)
+
+    def test_12_probe_emits_parm_panel_block(self):
+        """The generated probe source must collect P1/P2, or E is unreachable."""
+        src = generate_probe_source("CAAParmProbe")
+        self.assertIn("P1_parm_panel", src)
+        self.assertIn("P2_double_click_edit", src)
+        self.assertIn("GetAllChildren", src)
+        self.assertIn("CATIEdit.h", src)
+
 
 def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestFormFeatureVerifier)

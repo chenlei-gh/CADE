@@ -87,7 +87,12 @@ def test_caller_supplied_host_unchanged():
         assert "PkgAFeature CATIBuild libPkgAMod" in dico
         assert "PkgBTool CATINavigateObject libPkgBMod" in dico
         assert "PkgHostAddin CATIAfrGeneralWksAddin libPkgHostMod" in dico
-        assert result["dico_record_count"] == 5
+        # A contributes CATIBuild / CATIBuildShape / CATIShapeFeatureProperties /
+        # CATIParmPublisher / CATIEdit, B contributes CATINavigateObject, and the
+        # caller-supplied Host contributes its single Addin record.
+        assert result["dico_record_count"] == 7
+        assert "PkgAFeature CATIParmPublisher libPkgAMod" in dico
+        assert "PkgAFeature CATIEdit libPkgAMod" in dico
 
         a_osm = files["PkgFw.edu/CNext/resources/graphic/PkgACatalog.osm"]
         b_osm = files["PkgFw.edu/CNext/resources/graphic/PkgBCatalog.osm"]
@@ -157,9 +162,9 @@ def test_generated_host_package():
             assert banned not in host_imake, banned
         assert result["integrity"]["checks"]["uuid_static_library_present"] == "PRESENT"
 
-        # Dictionary: five records, Host registers only its Addin.
+        # Dictionary: A(5) + B(1) + Host(1) records, Host registers only its Addin.
         dico = files["PkgFw.edu/CNext/code/dictionary/PkgFw.edu.dico"]
-        assert len([l for l in dico.splitlines() if l.strip()]) == 5
+        assert len([l for l in dico.splitlines() if l.strip()]) == 7
         assert "PkgHostAddin CATIAfrGeneralWksAddin libPkgHostMod" in dico
         assert dico.count("PkgHostAddin") == 1
 
@@ -247,7 +252,7 @@ def test_observer_command_is_read_only():
     assert result["observe_start_command"] == 'StartCommand "PkgHostMod.PkgObserveCmd"'
     assert result["integrity"]["checks"]["host_observer_read_only"] == "PASS"
     # A command header is not a dictionary record.
-    assert result["dico_record_count"] == 5
+    assert result["dico_record_count"] == 7
 
 
 def test_host_create_cmd_sources():

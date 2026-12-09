@@ -60,6 +60,7 @@
 #include "CATCkeGlobalFunctions.h"
 #include "CATICkeFunctionFactory.h"
 #include "CATIParmPublisher.h"
+#include "CATIEdit.h"
 #include "LifeCycleObject.h"
 #include "CATError.h"
 
@@ -121,6 +122,15 @@ struct ProbeEvidence {
     bool t9_downstream_consume_valid;
     std::string t9_details;
 
+    // Parameter panel / double-click edit (P1 - P2)
+    bool p1_publisher_qi;
+    int  p1_all_children_count;
+    int  p1_cke_parm_count;
+    std::string p1_details;
+
+    bool p2_edit_qi;
+    std::string p2_details;
+
     // Mode B: Tool Object Checks (B1 - B2)
     bool b1_mounted_in_part_root;
     bool b1_isolated_from_partbody;
@@ -143,6 +153,8 @@ struct ProbeEvidence {
           t5_topology_valid(false), t5_domain_count(0), t5_face_count(0), t5_edge_count(0),
           t6_history_chain_valid(false), t6_has_previous(false), t6_has_next(false),
           t7_param_update_valid(false), t8_persist_restore_valid(false), t9_downstream_consume_valid(false),
+          p1_publisher_qi(false), p1_all_children_count(0), p1_cke_parm_count(0),
+          p2_edit_qi(false),
           b1_mounted_in_part_root(false), b1_isolated_from_partbody(false), b1_no_build_interfaces(false),
           b2_persist_restore_valid(false),
           c1_coexist_valid(false), c2_dual_restore_valid(false), c3_crud_valid(false)
@@ -162,7 +174,9 @@ struct ProbeEvidence {
         ss << "    \"T6_history_chain\": {\"status\": \"" << (t6_history_chain_valid ? "PASS" : "FAIL") << "\", \"has_prev\": " << (t6_has_previous ? "true" : "false") << ", \"has_next\": " << (t6_has_next ? "true" : "false") << ", \"details\": \"" << EscapeJsonString(t6_details) << "\"},\n";
         ss << "    \"T7_param_update\": {\"status\": \"" << (t7_param_update_valid ? "PASS" : "FAIL") << "\", \"details\": \"" << EscapeJsonString(t7_details) << "\"},\n";
         ss << "    \"T8_persist_restore\": {\"status\": \"" << (t8_persist_restore_valid ? "PASS" : "FAIL") << "\", \"details\": \"" << EscapeJsonString(t8_details) << "\"},\n";
-        ss << "    \"T9_downstream_consume\": {\"status\": \"" << (t9_downstream_consume_valid ? "PASS" : "FAIL") << "\", \"details\": \"" << EscapeJsonString(t9_details) << "\"}\n";
+        ss << "    \"T9_downstream_consume\": {\"status\": \"" << (t9_downstream_consume_valid ? "PASS" : "FAIL") << "\", \"details\": \"" << EscapeJsonString(t9_details) << "\"},\n";
+        ss << "    \"P1_parm_panel\": {\"publisher_qi\": " << (p1_publisher_qi ? "true" : "false") << ", \"all_children_count\": " << p1_all_children_count << ", \"cke_parm_count\": " << p1_cke_parm_count << ", \"details\": \"" << EscapeJsonString(p1_details) << "\"},\n";
+        ss << "    \"P2_double_click_edit\": {\"status\": \"" << (p2_edit_qi ? "PASS" : "FAIL") << "\", \"details\": \"" << EscapeJsonString(p2_details) << "\"}\n";
         ss << "  },\n";
         ss << "  \"mode_b_tool_object\": {\n";
         ss << "    \"B1_part_root_mount\": {\"status\": \"" << (b1_mounted_in_part_root && b1_isolated_from_partbody && b1_no_build_interfaces ? "PASS" : "FAIL") << "\", \"details\": \"" << EscapeJsonString(b1_details) << "\"},\n";
@@ -322,6 +336,44 @@ void InspectModeAFormFeature(CATISpecObject* piFeature, CATISpecObject* piPartBo
     } else {
         evidence.t6_history_chain_valid = false;
         evidence.t6_details = "Missing CATIShapeFeatureBody interface";
+    }
+
+    // -- P1: Parameter panel exposure --
+    // A feature can be a fully valid solid while its parameters stay invisible
+    // in the panel. This is the check that was missing when a specobject
+    // attribute was read with GetInteger(): the attribute held a value, the
+    // geometry built, and the panel was still empty.
+    {
+        CATIParmPublisher_var spPublisher = piFeature;
+        evidence.p1_publisher_qi = (spPublisher != NULL_var);
+        if (evidence.p1_publisher_qi) {
+            CATListValCATISpecObject_var children;
+            spPublisher->GetAllChildren(CATICkeParm::ClassName(), children);
+            evidence.p1_all_children_count = children.Size();
+            int ckeCount = 0;
+            for (int i = 1; i <= children.Size(); ++i) {
+                CATICkeParm_var spParm = children[i];
+                if (NULL_var != spParm) ++ckeCount;
+            }
+            evidence.p1_cke_parm_count = ckeCount;
+            std::ostringstream ss;
+            ss << "CATIParmPublisher QI ok, GetAllChildren(CATICkeParm)=" << evidence.p1_all_children_count
+               << ", answering CATICkeParm=" << evidence.p1_cke_parm_count;
+            evidence.p1_details = ss.str();
+        } else {
+            evidence.p1_details = "CATIParmPublisher not implemented on the feature; the parameter panel will be empty.";
+        }
+    }
+
+    // -- P2: Double-click edit --
+    // CATIEdit presence only. Whether Activate returns a usable command is a
+    // UI-level behaviour that this in-process probe does not exercise.
+    {
+        CATIEdit_var spEdit = piFeature;
+        evidence.p2_edit_qi = (spEdit != NULL_var);
+        evidence.p2_details = evidence.p2_edit_qi
+            ? "CATIEdit implemented; double-click can reopen the command in edit mode."
+            : "CATIEdit not implemented; double-click will not reopen the command.";
     }
 }
 
