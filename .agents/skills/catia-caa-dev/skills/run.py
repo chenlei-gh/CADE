@@ -617,6 +617,22 @@ def _wait_pid_exit(pid: int, attempts: int = 6) -> bool:
     return not _pid_running(pid)
 
 
+def _first_non_pass_level(levels: dict) -> str:
+    """Return the lowest level whose status is not PASS, or "NONE".
+
+    highest_verified_level reports the highest PASS and therefore hides a
+    failure above it: L3 FAIL with L2 PASS still yields "L2", which reads as
+    "verified up to L2" rather than "L2 ok, L3 actively failed". Callers need
+    the first level that stopped being proven so a FAIL cannot be mistaken for
+    an untested level.
+    """
+    for lvl in ("L0", "L1", "L2", "L3", "L4", "L5"):
+        entry = levels.get(lvl)
+        if entry is not None and entry.get("status") != "PASS":
+            return lvl
+    return "NONE"
+
+
 def _live_cmd_commandlines() -> str | None:
     """Return the concatenated command lines of all live cmd.exe processes.
 
@@ -848,6 +864,13 @@ def start_catia_runtime(
     logger = Logger("runtime.log")
     cache = Cache("runtime.json")
 
+    # Do NOT clear the log. Each start used to unlink runtime.log first, so the
+    # file only ever held the most recent launch and every earlier diagnostic
+    # (including a failed or superseded one) was destroyed. Startup evidence has
+    # to stay auditable after the fact; append instead and mark the boundary.
+    logger.write("=" * 72, "INFO")
+    logger.write("Starting CATIA Runtime View")
+
     from utils import verify_kernel_orchestration
     verified_kernel, verified_ep, audit_warning = verify_kernel_orchestration(
         orchestrated_by_kernel=orchestrated_by_kernel,
@@ -856,11 +879,7 @@ def start_catia_runtime(
     orchestrated_by_kernel = verified_kernel
     entrypoint = verified_ep
 
-    # Clear previous logs
-    logger.clear()
-
     start_time = datetime.now()
-    logger.write("Starting CATIA Runtime View")
     logger.write(f"Entrypoint: {entrypoint} | Orchestrated by Kernel: {orchestrated_by_kernel}")
     if audit_warning:
         logger.write(f"TELEMETRY_AUDIT: {audit_warning}")
@@ -1009,6 +1028,7 @@ def start_catia_runtime(
                 "runtime_view_mounted_deprecated_notice": "runtime_view_mounted only asserts candidate directory presence. Refer to runtime_verification.levels for L0-L5 layered evidence.",
                 "runtime_verification": {
                     "highest_verified_level": highest_verified,
+                    "first_non_pass_level": _first_non_pass_level(levels),
                     "levels": levels,
                 },
                 "entrypoint": entrypoint,
@@ -1189,6 +1209,10 @@ def start_catia_runtime(
                     highest_verified = lvl
                     break
 
+            # highest_verified_level alone cannot distinguish "L3 was never
+            # tested" from "L3 was tested and failed". Expose the boundary.
+            first_non_pass = _first_non_pass_level(levels)
+
             if l2_status == "PASS" and effective_pid:
                 runtime_result = {
                     "status": "started",
@@ -1200,6 +1224,7 @@ def start_catia_runtime(
                     "runtime_view_mounted_deprecated_notice": "runtime_view_mounted only asserts candidate directory presence. Refer to runtime_verification.levels for L0-L5 layered evidence.",
                     "runtime_verification": {
                         "highest_verified_level": highest_verified,
+                        "first_non_pass_level": first_non_pass,
                         "levels": levels,
                     },
                     "entrypoint": entrypoint,
@@ -1218,6 +1243,7 @@ def start_catia_runtime(
                     "runtime_view_mounted_deprecated_notice": "runtime_view_mounted only asserts candidate directory presence. Refer to runtime_verification.levels for L0-L5 layered evidence.",
                     "runtime_verification": {
                         "highest_verified_level": highest_verified,
+                        "first_non_pass_level": first_non_pass,
                         "levels": levels,
                     },
                     "entrypoint": entrypoint,
@@ -1235,6 +1261,7 @@ def start_catia_runtime(
                     "runtime_view_mounted_deprecated_notice": "runtime_view_mounted only asserts candidate directory presence. Refer to runtime_verification.levels for L0-L5 layered evidence.",
                     "runtime_verification": {
                         "highest_verified_level": highest_verified,
+                        "first_non_pass_level": first_non_pass,
                         "levels": levels,
                     },
                     "entrypoint": entrypoint,
@@ -1253,6 +1280,7 @@ def start_catia_runtime(
                     "runtime_view_mounted_deprecated_notice": "runtime_view_mounted only asserts candidate directory presence. Refer to runtime_verification.levels for L0-L5 layered evidence.",
                     "runtime_verification": {
                         "highest_verified_level": highest_verified,
+                        "first_non_pass_level": first_non_pass,
                         "levels": levels,
                     },
                     "entrypoint": entrypoint,
@@ -1301,6 +1329,7 @@ def start_catia_runtime(
                     "match_found": True,
                     "instance_scope": l2_scope,
                     "highest_verified_level": highest_verified,
+                    "first_non_pass_level": runtime_result["runtime_verification"].get("first_non_pass_level"),
                     "levels": runtime_result["runtime_verification"]["levels"],
                 },
             }
@@ -1317,6 +1346,7 @@ def start_catia_runtime(
                     "reason": "launch_initiated_polling_window_expired",
                     "v1_classification": "not_specified_in_v1",
                     "highest_verified_level": highest_verified,
+                    "first_non_pass_level": runtime_result["runtime_verification"].get("first_non_pass_level"),
                     "levels": runtime_result["runtime_verification"]["levels"],
                 },
             }
@@ -1395,6 +1425,71 @@ def start_catia_runtime(
         return res
 
 
+def _quit_catia_via_com(timeout: int = 60) -> tuple:
+    """Ask a running CATIA to close itself through COM `Application.Quit`.
+
+    Returns (status, detail) where status is "quit", "unavailable" or "failed".
+
+    A taskkill /F on CNEXT corrupts DialogPosition.CATSettings and can make the
+    next launch block on a "Warm Start" recovery modal, which presents to the
+    user as "CATIA will not open". COM Quit lets CATIA flush its own state and
+    is therefore the only safe way to close an interactive session.
+    """
+    script = (
+        "Option Explicit\r\n"
+        "Dim app\r\n"
+        "On Error Resume Next\r\n"
+        'Set app = GetObject(, "CATIA.Application")\r\n'
+        "If Err.Number <> 0 Then WScript.Quit 1\r\n"
+        "Err.Clear\r\n"
+        "app.Quit\r\n"
+        "If Err.Number <> 0 Then WScript.Quit 2\r\n"
+        "WScript.Quit 0\r\n"
+    )
+    try:
+        with tempfile.NamedTemporaryFile(
+            suffix=".vbs", prefix="cade_quit_", delete=False,
+            mode="w", encoding="ascii", newline="",
+        ) as f:
+            f.write(script)
+            script_path = f.name
+    except Exception as exc:
+        return "unavailable", f"could not write quit script: {type(exc).__name__}: {exc}"
+
+    try:
+        result = subprocess.run(
+            ["cscript", "//nologo", script_path],
+            capture_output=True,
+            timeout=timeout,
+        )
+    except FileNotFoundError:
+        return "unavailable", "cscript not found"
+    except subprocess.TimeoutExpired:
+        return "failed", f"COM Quit did not return within {timeout}s"
+    except OSError as exc:
+        return "unavailable", f"cscript could not be launched: {exc}"
+    except Exception as exc:
+        # This path is best-effort with a guaranteed taskkill fallback, so no
+        # failure here may abort stop_catia. Any unexpected error (including an
+        # injected fault at the OS boundary) degrades to "unavailable" and the
+        # caller still gets to kill the process. The exception type is kept in
+        # the detail so the degradation stays visible instead of silent.
+        return "unavailable", f"COM Quit probe raised {type(exc).__name__}: {exc}"
+    finally:
+        try:
+            os.remove(script_path)
+        except OSError:
+            pass
+
+    # 1 = no running CATIA reachable through COM. That is not an error: a
+    # session started without a registered COM server still has to be stopped.
+    if result.returncode == 1:
+        return "unavailable", "no CATIA COM server reachable"
+    if result.returncode != 0:
+        return "failed", f"COM Quit exited with code {result.returncode}"
+    return "quit", "CATIA closed through COM Application.Quit"
+
+
 def stop_catia(
     force: bool = False,
     entrypoint: str = "python_cli",
@@ -1403,11 +1498,12 @@ def stop_catia(
     """
     Stop all running CATIA processes.
 
-    Tries graceful shutdown first (taskkill without /F),
-    falls back to force if timeout.
+    Interactive sessions are closed through COM `Application.Quit` first, because
+    a force kill corrupts CATSettings and can block the next launch. taskkill is
+    only used for processes COM could not reach, and /F remains the last resort.
 
     Args:
-        force: Skip graceful, force-kill immediately
+        force: Skip graceful shutdown entirely and force-kill immediately
         entrypoint: Invocation source ("python_cli" | "cade_cli" | "kernel")
         orchestrated_by_kernel: True iff invoked and controlled by Kernel
 
@@ -1453,6 +1549,24 @@ def stop_catia(
     pids = [p["pid"] for p in running]
     stopped = []
     failed = []
+    graceful_method = None
+    graceful_detail = None
+
+    # Closing an interactive session through COM lets CATIA flush its own state
+    # files. Everything below this block can still force-kill, so a graceful
+    # path has to come first whenever the caller did not ask for force.
+    if not force:
+        graceful_method, graceful_detail = _quit_catia_via_com()
+        if graceful_method == "quit":
+            # _wait_pid_exit returns True once the PID is gone, so the survivors
+            # are the ones that returned False. Selecting on the negated test is
+            # what keeps the taskkill fallback alive for a session COM could not
+            # close; the inverse silently dropped exactly those PIDs.
+            alive = [pid for pid in pids if not _wait_pid_exit(pid, attempts=40)]
+            stopped.extend(pid for pid in pids if pid not in alive)
+            pids = alive
+
+    taskkill_candidates = list(pids)
 
     for pid in pids:
         try:
@@ -1501,7 +1615,12 @@ def stop_catia(
         else:
             failed.append(pid)
 
-    method = "force" if force else "graceful+force"
+    if force:
+        method = "force"
+    elif graceful_method == "quit":
+        method = "com" if not taskkill_candidates else "com+taskkill"
+    else:
+        method = "graceful+force"
     if failed and not stopped:
         status = "failed"
     elif failed:
@@ -1521,6 +1640,9 @@ def stop_catia(
         "operation": "stop_runtime",
         "stage": "runtime_stop",
     }
+    if graceful_method is not None:
+        res["graceful_method"] = graceful_method
+        res["graceful_detail"] = graceful_detail
     if audit_warning:
         res["telemetry_audit_warning"] = audit_warning
     raw_snapshot = dict(res)

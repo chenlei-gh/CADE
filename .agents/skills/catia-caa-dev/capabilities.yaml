@@ -306,7 +306,7 @@ capabilities:
       - 不带 workspace 调用 run.py / start_catia_runtime（裸机启动，status=started 不代表环境已挂载）
       - 手写 bat / 临时 Python 去调 mkrunM、CATSTART -run 或 setcatenv（绕过 run.py，且会制造一套不可复现的环境）
       - mkrun -c 接 LOAD MODULE 独立 exe（载荷只允许 CNEXT 与 CATBatch；exe 路径会被当成产品名，AFWIN 挂起）
-    note: python binding 仅覆盖启动；停止/宏/状态分别见 run.stop_catia / run.run_catia_macro / run.check_catia_running。验证自定义工具必须带 workspace，返回看 runtime_view_mounted 而不是 status=started
+    note: python binding 仅覆盖启动；停止/宏/状态分别见 run.stop_catia / run.run_catia_macro / run.check_catia_running。验证自定义工具必须带 workspace。status=started 只代表 CNEXT 进程出现；runtime_view_mounted 已废弃（仅断言目录存在）。应读 runtime_verification.levels[L3/L4/L5].status，highest_verified_level 只报最高 PASS，会掩盖上方层级的 FAIL，配合 first_non_pass_level 判边界
 
   - name: run_caa_batch
     description: 跑编译型 CAA Batch（CATBatch.exe + 批描述符 + 参数 XML，DLL 的 batchmain 入口）
