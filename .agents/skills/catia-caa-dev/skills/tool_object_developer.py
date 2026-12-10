@@ -26,6 +26,7 @@ if str(_SKILLS_DIR) not in sys.path:
     sys.path.insert(0, str(_SKILLS_DIR))
 
 from generator_common import (  # noqa: E402
+    bare_framework_name,
     escape_cpp_str,
     read_template,
     require_framework_name,
@@ -331,7 +332,11 @@ def _render_tool_object_files(
         dico_tpl.replace("{{TOOL_NAME}}", tool_name)
         .replace("{{MODULE_NAME}}", mod_pure_name)
     )
-    files_to_generate[f"{fw_name}/CNext/code/dictionary/{fw_name}.dico"] = dico_content
+    # Bare framework name: CNEXT does not resolve a `<name>.edu.dico` under
+    # CATDictionaryPath, so a suffixed name disables every interface record.
+    files_to_generate[
+        f"{fw_name}/CNext/code/dictionary/{bare_framework_name(fw_name)}.dico"
+    ] = dico_content
 
     # 4. OSM (placed under CNext/resources/graphic/ for compile_osm_catalogs & sync_runtime_view)
     osm_tpl = _read_template("ToolObject.osm.tpl")

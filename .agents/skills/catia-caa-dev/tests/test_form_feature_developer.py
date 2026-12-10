@@ -65,7 +65,7 @@ def test_real_file_generation_and_structure():
         fw_dir = Path(tmpdir) / "CAAPlateFw.edu"
         assert (fw_dir / "IdentityCard" / "IdentityCard.xml").is_file()
         assert (fw_dir / "CAAPlateMod.m" / "Imakefile.mk").is_file()
-        assert (fw_dir / "CNext" / "code" / "dictionary" / "CAAPlateFw.edu.dico").is_file()
+        assert (fw_dir / "CNext" / "code" / "dictionary" / "CAAPlateFw.dico").is_file()
         assert (fw_dir / "CNext" / "resources" / "graphic" / "CAAPlateCat.osm").is_file()
 
         # Check LocalInterfaces
@@ -107,7 +107,7 @@ def test_dico_interfaces():
             workspace_dir=tmpdir,
             feature_name="CAABoltSolid",
         )
-        dico_path = Path(tmpdir) / "CAABoltSolidFw.edu" / "CNext" / "code" / "dictionary" / "CAABoltSolidFw.edu.dico"
+        dico_path = Path(tmpdir) / "CAABoltSolidFw.edu" / "CNext" / "code" / "dictionary" / "CAABoltSolidFw.dico"
         content = dico_path.read_text(encoding="utf-8")
         assert "CAABoltSolid    CATIBuild                   libCAABoltSolidMod" in content
         assert "CAABoltSolid    CATIBuildShape              libCAABoltSolidMod" in content
@@ -115,6 +115,27 @@ def test_dico_interfaces():
         assert "CAABoltSolid    CATIParmPublisher           libCAABoltSolidMod" in content
         assert "CAABoltSolid    CATIEdit                    libCAABoltSolidMod" in content
         assert "CATIPrtProceduralView" not in content
+
+
+def test_dico_filename_is_bare_framework_name():
+    """The dictionary file must NOT carry the .edu suffix.
+
+    CNEXT does not resolve `<name>.edu.dico` under CATDictionaryPath. A
+    suffixed name builds, compiles the catalog, and still registers nothing:
+    every interface record in the file is silently ignored, so the feature
+    does not appear in the tree and StartCommand cannot find its commands.
+    This was a real defect; assert the rule so it cannot come back.
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for fw in ("CAANutSolidFw.edu", "CAANutSolidFw"):
+            generate_form_feature(
+                workspace_dir=tmpdir,
+                feature_name="CAANutSolid",
+                framework_name=fw,
+            )
+            dict_dir = Path(tmpdir) / "CAANutSolidFw.edu" / "CNext" / "code" / "dictionary"
+            names = sorted(p.name for p in dict_dir.glob("*.dico"))
+            assert names == ["CAANutSolidFw.dico"], names
 
 
 def test_link_with_and_identity_card():
@@ -303,6 +324,7 @@ def main():
     test("Real file generation and folder structure", test_real_file_generation_and_structure)
     test("OSM inheritance and no catalog_manager", test_osm_inheritance_and_no_catalog_manager)
     test("Dico interfaces manifest", test_dico_interfaces)
+    test("Dico filename is bare framework name", test_dico_filename_is_bare_framework_name)
     test("Imakefile LINK_WITH and IdentityCard", test_link_with_and_identity_card)
     test("C++ source implementation contracts", test_cpp_source_contracts)
     test("Custom parameters injection", test_custom_parameters)

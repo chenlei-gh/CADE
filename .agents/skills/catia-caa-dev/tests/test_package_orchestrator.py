@@ -80,7 +80,7 @@ def test_caller_supplied_host_unchanged():
 
         files = result["files"]
         card = files["PkgFw.edu/IdentityCard/IdentityCard.xml"]
-        dico = files["PkgFw.edu/CNext/code/dictionary/PkgFw.edu.dico"]
+        dico = files["PkgFw.edu/CNext/code/dictionary/PkgFw.dico"]
         assert card.count("<prerequisite ") == result["prerequisite_count"]
         assert "GeometricObjects" in card
         assert "ObjectModelerNavigator" in card
@@ -163,7 +163,7 @@ def test_generated_host_package():
         assert result["integrity"]["checks"]["uuid_static_library_present"] == "PRESENT"
 
         # Dictionary: A(5) + B(1) + Host(1) records, Host registers only its Addin.
-        dico = files["PkgFw.edu/CNext/code/dictionary/PkgFw.edu.dico"]
+        dico = files["PkgFw.edu/CNext/code/dictionary/PkgFw.dico"]
         assert len([l for l in dico.splitlines() if l.strip()]) == 7
         assert "PkgHostAddin CATIAfrGeneralWksAddin libPkgHostMod" in dico
         assert dico.count("PkgHostAddin") == 1

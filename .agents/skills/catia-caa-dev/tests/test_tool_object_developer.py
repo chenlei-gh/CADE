@@ -63,7 +63,7 @@ def test_real_file_generation_and_structure():
         fw_dir = Path(tmpdir) / "CADEAssistantFw.edu"
         assert (fw_dir / "IdentityCard" / "IdentityCard.xml").is_file()
         assert (fw_dir / "CADEAssistantMod.m" / "Imakefile.mk").is_file()
-        assert (fw_dir / "CNext" / "code" / "dictionary" / "CADEAssistantFw.edu.dico").is_file()
+        assert (fw_dir / "CNext" / "code" / "dictionary" / "CADEAssistantFw.dico").is_file()
         assert (fw_dir / "CNext" / "resources" / "graphic" / "CADEAssistantCat.osm").is_file()
 
         local_dir = fw_dir / "CADEAssistantMod.m" / "LocalInterfaces"
@@ -94,7 +94,7 @@ def test_negative_topological_assertions():
         assert "CATTopologicalObjects" not in imake_content
 
         # Dictionary must NOT register build interfaces
-        dico_content = (fw_dir / "CNext" / "code" / "dictionary" / "CADENonTopoToolFw.edu.dico").read_text(encoding="utf-8")
+        dico_content = (fw_dir / "CNext" / "code" / "dictionary" / "CADENonTopoToolFw.dico").read_text(encoding="utf-8")
         assert "CATIBuild" not in dico_content
         assert "CATIBuildShape" not in dico_content
         assert "CATIShapeFeatureProperties" not in dico_content
@@ -167,7 +167,7 @@ def test_render_tool_object_files_does_not_write():
         osm_key = "PkgFw.edu/CNext/resources/graphic/PkgBCatalog.osm"
         assert "MechanicalElement@`MechMod.feat`" in files[osm_key]
         assert "#backup_startup" not in files[osm_key]
-        assert "CATIBuild" not in files["PkgFw.edu/CNext/code/dictionary/PkgFw.edu.dico"]
+        assert "CATIBuild" not in files["PkgFw.edu/CNext/code/dictionary/PkgFw.dico"]
         assert "TopologicalOperators" not in files["PkgFw.edu/PkgBMod.m/Imakefile.mk"]
 
         dry = generate_tool_object(

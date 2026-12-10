@@ -49,6 +49,18 @@ def require_framework_name(name: str) -> str:
     return name if name.endswith(".edu") else f"{name}.edu"
 
 
+def bare_framework_name(name: str) -> str:
+    """Return the framework name without its ``.edu`` suffix.
+
+    The interface dictionary is named after the bare framework: a framework
+    ``MyFw.edu`` ships ``MyFw.dico``. CNEXT does not resolve a
+    ``MyFw.edu.dico`` under CATDictionaryPath, so a suffixed name silently
+    disables every interface record in the file — the DLL builds, the catalog
+    compiles, and the feature still shows nothing in the tree.
+    """
+    return name[:-4] if name.endswith(".edu") else name
+
+
 def escape_cpp_str(val: Any) -> str:
     """Escape a value for use inside a C++ double-quoted string literal."""
     return str(val).replace("\\", "\\\\").replace('"', '\\"')

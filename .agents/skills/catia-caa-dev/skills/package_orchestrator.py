@@ -14,6 +14,7 @@ import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from form_feature_developer import render_form_feature_files
+from generator_common import bare_framework_name
 from package_host_generator import check_host_integrity, render_host_module_files
 from package_mount_rules import (
     merge_dico_records,
@@ -270,9 +271,12 @@ def compose_package_in_memory(
 
 
 def _framework_paths(framework_name: str, catalog_name: str) -> tuple:
+    # The dictionary file is named after the framework WITHOUT the .edu suffix:
+    # CNEXT does not resolve a `<name>.edu.dico` under CATDictionaryPath, so a
+    # suffixed name silently disables every interface record in the file.
     return (
         f"{framework_name}/IdentityCard/IdentityCard.xml",
-        f"{framework_name}/CNext/code/dictionary/{framework_name}.dico",
+        f"{framework_name}/CNext/code/dictionary/{bare_framework_name(framework_name)}.dico",
         f"{framework_name}/CNext/resources/graphic/{catalog_name}.osm",
     )
 

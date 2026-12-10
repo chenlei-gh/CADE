@@ -24,4 +24,16 @@
   <prerequisite name="ApplicationFrame" access="Protected"/>
   <prerequisite name="Dialog" access="Protected"/>
   <prerequisite name="DialogEngine" access="Protected"/>
+  <!-- Required by the generated interaction layer:
+       MechanicalCommands / MechanicalModelerUI - command and panel integration
+       InteractiveInterfaces                      - CATIEdit double-click
+       LiteralFeatures                            - CATICkeParm / CATIParmPublisher
+
+       ObjectModelerNavigator is deliberately NOT declared: package_mount_rules
+       reserves it for Mode B (the tree-navigating tool object). A Mode A solid
+       feature must not claim it, and merge_prerequisites rejects the card. -->
+  <prerequisite name="MechanicalCommands" access="Protected"/>
+  <prerequisite name="MechanicalModelerUI" access="Protected"/>
+  <prerequisite name="InteractiveInterfaces" access="Protected"/>
+  <prerequisite name="LiteralFeatures" access="Protected"/>
 </eduFramework>

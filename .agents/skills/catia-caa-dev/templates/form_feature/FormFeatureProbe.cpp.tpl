@@ -22,6 +22,8 @@
 
 // CATIA MecMod & Spec Interfaces
 #include "CATISpecObject.h"
+#include "CATISpecAttrAccess.h"
+#include "CATISpecAttrKey.h"
 #include "CATIPrtProceduralView.h"
 #include "CATIShapeFeatureBody.h"
 #include "CATIShapeFeatureProperties.h"

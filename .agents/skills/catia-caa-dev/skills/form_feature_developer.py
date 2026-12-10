@@ -30,6 +30,7 @@ if str(_SKILLS_DIR) not in sys.path:
     sys.path.insert(0, str(_SKILLS_DIR))
 
 from generator_common import (  # noqa: E402
+    bare_framework_name as _bare_framework_name,
     escape_cpp_str,
     read_template,
     require_framework_name,
@@ -454,7 +455,13 @@ def _render_form_feature_files(
         dico_tpl.replace("{{FEATURE_NAME}}", feature_name)
         .replace("{{MODULE_NAME}}", mod_pure_name)
     )
-    files_to_generate[f"{fw_name}/CNext/code/dictionary/{fw_name}.dico"] = dico_content
+    # The dictionary file is named after the framework WITHOUT the .edu suffix.
+    # CNEXT does not resolve a `<name>.edu.dico` under CATDictionaryPath, so a
+    # suffixed name silently disables every interface record in the file.
+    # meta_model.Framework.dictionary_path() states the same rule.
+    files_to_generate[
+        f"{fw_name}/CNext/code/dictionary/{_bare_framework_name(fw_name)}.dico"
+    ] = dico_content
 
     osm_tpl = _read_template("FormFeature.osm.tpl")
     osm_content = (

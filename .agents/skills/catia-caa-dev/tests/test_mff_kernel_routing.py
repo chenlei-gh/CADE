@@ -168,7 +168,7 @@ def test_preview_vs_apply_and_probe_generation():
         fw_dir = Path(tmpdir) / "ProbeFw.edu"
         assert (fw_dir / "ProbeMod.m" / "src" / "ProbeFeatProbe.cpp").is_file()
         assert (fw_dir / "CNext" / "resources" / "graphic" / "ProbeFeatCatalog.osm").is_file()
-        assert (fw_dir / "CNext" / "code" / "dictionary" / "ProbeFw.edu.dico").is_file()
+        assert (fw_dir / "CNext" / "code" / "dictionary" / "ProbeFw.dico").is_file()
 
 
 def test_analyze_verify_form_feature_routing():

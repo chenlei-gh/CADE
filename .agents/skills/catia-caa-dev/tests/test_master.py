@@ -143,7 +143,7 @@ VERIFY_STRINGS = {
     "test_icons.py": "",
     "test_feature_catalog_sync.py": "ALL CATALOG SYNC CHECKS PASSED",
     "test_osm_catalog_compile.py": "ALL OSM CATALOG COMPILE TESTS PASSED",
-    "test_form_feature_developer.py": "Form Feature Developer: 10/10 tests passed.",
+    "test_form_feature_developer.py": "Form Feature Developer: 11/11 tests passed.",
     "test_tool_object_developer.py": "Tool Object Developer: 7/7 tests passed.",
     "test_mount_selector.py": "Mount Selector Facade: 6/6 tests passed.",
     "test_form_feature_verifier.py": "Form Feature Verifier: 12/12 tests passed.",

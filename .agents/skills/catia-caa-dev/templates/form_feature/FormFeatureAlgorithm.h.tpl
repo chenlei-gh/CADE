@@ -7,6 +7,9 @@
 
 #include "CATBaseUnknown.h"
 #include "CATBoolean.h"
+// Required by a `string` parameter: the generated Params struct declares it as
+// a CATUnicodeString member, and a forward declaration is not enough here.
+#include "CATUnicodeString.h"
 
 class CATGeoFactory;
 class CATTopData;
