@@ -10,6 +10,15 @@
 
 ## [未发布]
 
+### 📝 知识沉淀：手工合成 BRep 的 featurize 否定结论 (2026-12-11)
+
+- 新增 `knowledge/mecmod/brep_featurize_from_cells.md` — 来源: B28 实机四轮对照实验 + CAADoc（`CAAMmrRetrieveCornerAndVectorsFromPad` / `CAAMmrTestBRep` / `CAAV5V6MmrTestBRep`）
+- 记录**否定结论**：`CATBRepDecode` 手工合成的 selecting object 在「实体特征任意拓扑边」（369 条全量）上，`FeaturizeF/R/Border/Wire` 全部返回 NULL；断点唯一在 featurize 本身，decode / QI / 输入类型（`as_redge=369`）/ `CATIPrtFactory` 均正常
+- 已排除变量：3 种 support × 2 种 cell 来源 × 7 个 featurize 重载 × 2 种 `SetCurrentFeature` 时序，均 369/369 NULL 且 `threw=0`
+- 记录**官方样例类比陷阱**：两个官方成功样例的输入是「角点相邻边」与「平面 Rsur」，均非「实体特征任意边」，不能据此推断换 `FeaturizeF` 可修好
+- 记录两处文档与实现不符：`CreateSolidFillet` 文档要求的 `CATIMmiBRepFactory` 无 `CreateMfRedge`/`CreateMfRsur`；`FeaturizeR(iMode)` 的 Legal values 不含 `MfRelimitedFeaturization` 但官方样例照用
+- 未定位项如实保留：根因（非交互上下文缺 selecting object 运行时状态 vs 任意边本不支持）与现代接口 `CATIMmiUseFeaturize::Featurize` 是否解法，均未验证
+
 ### 📦 Phase 2 / MFF-2.2 + MFF-2.4：Feature Catalog 同步进 Runtime View
 
 **背景**：CATIA 通过扫描 `CATGraphicPath` 的每个条目寻找 `<catalog>.CATfct` 来解析 StartUp。

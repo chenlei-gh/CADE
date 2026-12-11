@@ -172,6 +172,7 @@ Kernel 检索时自动展开：用户搜 "倒角" → 匹配 chamfer, bevel, edg
 | mecmod.form_feature_build_guide | knowledge/mecmod/form_feature_build_guide.md | BuildShape, Build, 首特征, 后续特征, 布尔运算, 过程报告, CATCreateDynBoolean | CATIBuildShape, CATIBuild, CATCreateDynBoolean | R19+ |
 | mecmod.osm_catalog_and_insertion | knowledge/mecmod/osm_catalog_and_insertion.md | osm, CATfct, catalog, StartUp, 树挂载, PartBody, InsertInProceduralView | CATOsmSUHandler, CATIPrtProceduralView, CATIPrtPart | R19+ |
 | mecmod.mechanical_set_and_element | knowledge/mecmod/mechanical_set_and_element.md | MechanicalSet, MechanicalElement, Part 根节点, 工具对象, B类挂载, 非几何特征, SpecTree, 持久化, CATIDescendants, Append | CATIDescendants, CATINavigateObject, CATIParmPublisher, CATI3DGeoVisu | R19+ |
+| mecmod.brep_featurize_from_cells | knowledge/mecmod/brep_featurize_from_cells.md | BRep, featurize, FeaturizeF, FeaturizeR, CATBRepDecode, selecting object, 手工合成 BRep, 消费拓扑边, 返回 NULL | CATIFeaturize, CATIBRepAccess, CATIREdge, CATIMfRedge, CATIPrtFactory, CATIMmiUseFeaturize | R28 |
 | part.fillet | knowledge/part/fillet.md | fillet, radius, blend | CATIFillet | R19+ |
 | part.hole | knowledge/part/hole.md | hole, diameter, depth, counterbore | CATIHole | R19+ |
 | part.chamfer | knowledge/part/chamfer.md | chamfer, bevel, angle | CATIChamfer | R19+ |
