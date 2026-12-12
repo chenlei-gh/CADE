@@ -517,6 +517,123 @@ if _mi is not None:
     ck("method_index confirms real owner CATIGeometricalElement::GetBodyResult",
        _mi.method_exists("CATIGeometricalElement", "GetBodyResult") is True)
 
+# ═══════════════════════════════════════════════════════════════
+# [18] Workspace-level .ctrl trust list (CATSysCtrlWNTN.ctrl)
+#      A framework whose DLL reaches the Runtime View but is absent from
+#      .ctrl is silently refused by CATIA's loader — the toolbar icon just
+#      never appears, with no error anywhere. Compilation cannot see it,
+#      so the gate does.
+#      Contract: only a framework that already SHIPS a DLL can be flagged.
+#      No .ctrl, or no built DLL, must stay silent (a first build cannot
+#      register a library it has not produced yet).
+# ═══════════════════════════════════════════════════════════════
+print("\n[18] .ctrl registration gate")
+
+
+def _ctrl_ws(prefix, frameworks, ctrl_text=None, built=()):
+    """Minimal clean workspace: one .edu per name, optional .ctrl + DLLs."""
+    root = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
+    for fw in frameworks:
+        mod = root / f"{fw}.edu" / f"{fw}Cmd.m"
+        (mod / "src").mkdir(parents=True)
+        (mod / "src" / f"{fw}Cmd.cpp").write_text(
+            f'#include "{fw}Cmd.h"\n\n'
+            f'CATImplementClass({fw}Cmd, DataExtension, CATBaseUnknown, {fw}CmdStartUp);\n'
+            f'{fw}Cmd::{fw}Cmd() {{}}\n')
+    if ctrl_text is not None:
+        d = root / "win_b64" / "code" / "dictionary"
+        d.mkdir(parents=True)
+        (d / "CATSysCtrlWNTN.ctrl").write_text(ctrl_text, encoding="utf-8")
+    if built:
+        b = root / "win_b64" / "code" / "bin"
+        b.mkdir(parents=True, exist_ok=True)
+        for name in built:
+            (b / name).write_bytes(b"")
+    return root
+
+
+def _ctrl_findings(res):
+    return [f for f in res["findings"] if f.get("evidence") == "runtime_view"]
+
+
+# 18.1 no .ctrl at all (fresh workspace, test fixture, 0-byte install default)
+w_nc = _ctrl_ws("cade_ctrl_none_", ["Alpha"])
+r_nc = build_gate.run_gate(w_nc)
+ck("no .ctrl file → no .ctrl finding, never BLOCK",
+   _ctrl_findings(r_nc) == [] and r_nc["decision"] != "BLOCK",
+   f"decision={r_nc['decision']} ctrl_error={r_nc.get('ctrl_error')}")
+
+# 18.2 .ctrl present, framework declared → clean
+w_ok = _ctrl_ws("cade_ctrl_ok_", ["Alpha"],
+                ctrl_text="/Alpha.edu\r\nAlphaCmd.dll\r\n",
+                built=["AlphaCmd.dll"])
+r_ok = build_gate.run_gate(w_ok)
+ck("declared framework with built DLL → no .ctrl finding",
+   _ctrl_findings(r_ok) == [] and r_ok["decision"] != "BLOCK",
+   f"decision={r_ok['decision']}")
+
+# 18.3 the real gap: DLL shipped, framework NOT declared → BLOCK
+w_gap = _ctrl_ws("cade_ctrl_gap_", ["Alpha", "Beta"],
+                 ctrl_text="/Alpha.edu\r\nAlphaCmd.dll\r\n",
+                 built=["AlphaCmd.dll", "BetaCmd.dll"])
+r_gap = build_gate.run_gate(w_gap)
+gap = _ctrl_findings(r_gap)
+ck("undeclared framework shipping a DLL → BLOCK",
+   r_gap["decision"] == "BLOCK" and len(gap) == 1,
+   f"decision={r_gap['decision']} findings={len(gap)}")
+ck("finding names the framework and the .ctrl file",
+   bool(gap) and gap[0]["module"] == "Beta.edu"
+   and gap[0]["symbol"] == "Beta.edu"
+   and gap[0]["file"].endswith("CATSysCtrlWNTN.ctrl")
+   and "Beta.edu" in gap[0]["message"],
+   gap[0]["message"][:90] if gap else "no finding")
+ck("suggestion carries the exact lines to append",
+   bool(gap) and "'/Beta.edu'" in gap[0]["suggestion"]
+   and "'BetaCmd.dll'" in gap[0]["suggestion"],
+   gap[0]["suggestion"] if gap else "no finding")
+ck("declared framework is not flagged alongside it",
+   bool(gap) and all(f["module"] != "Alpha.edu" for f in gap))
+
+# 18.4 not built yet → silent (first build must not block itself)
+w_nb = _ctrl_ws("cade_ctrl_notbuilt_", ["Alpha", "Beta"],
+                ctrl_text="/Alpha.edu\r\nAlphaCmd.dll\r\n",
+                built=["AlphaCmd.dll"])
+r_nb = build_gate.run_gate(w_nb)
+ck("undeclared framework with no built DLL → silent",
+   _ctrl_findings(r_nb) == [] and r_nb["decision"] != "BLOCK",
+   f"decision={r_nb['decision']}")
+
+# 18.5 empty .ctrl (the 0-byte installation default shape) + shipped DLL
+w_empty = _ctrl_ws("cade_ctrl_empty_", ["Alpha"], ctrl_text="",
+                   built=["AlphaCmd.dll"])
+r_empty = build_gate.run_gate(w_empty)
+ck("empty .ctrl with a shipped DLL → BLOCK (nothing is trusted)",
+   r_empty["decision"] == "BLOCK" and len(_ctrl_findings(r_empty)) == 1,
+   f"decision={r_empty['decision']}")
+
+# 18.6 module-scoped path must resolve to the root and still see .ctrl
+r_ms = build_gate.run_gate(w_gap / "Beta.edu" / "BetaCmd.m")
+ck("module-scoped run_gate still resolves the workspace .ctrl",
+   len(_ctrl_findings(r_ms)) == 1 and r_ms["modules"] == 1,
+   f"findings={len(_ctrl_findings(r_ms))} modules={r_ms['modules']}")
+
+# 18.7 a broken .ctrl must never discard module-level findings (fail-open
+#      per check, not per run)
+w_bad = _ctrl_ws("cade_ctrl_broken_", ["Alpha"],
+                 ctrl_text="/Alpha.edu\r\n", built=["AlphaCmd.dll"])
+_bak = build_gate._declared_frameworks
+build_gate._declared_frameworks = lambda p: (_ for _ in ()).throw(OSError("boom"))
+try:
+    r_bad = build_gate.run_gate(w_bad)
+finally:
+    build_gate._declared_frameworks = _bak
+ck("broken .ctrl reader → recorded as ctrl_error, run still completes",
+   r_bad.get("ctrl_error") and r_bad["decision"] in ("PASS", "WARN", "BLOCK"),
+   f"ctrl_error={r_bad.get('ctrl_error')}")
+
+for _w in (w_nc, w_ok, w_gap, w_nb, w_empty, w_bad):
+    _shutil.rmtree(_w, ignore_errors=True)
+
 print(f"\n{'='*60}")
 print(f"  Total: {passed}/{total} passed")
 print(f"{'='*60}")

@@ -57,6 +57,103 @@ def _append_log(records: list):
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
+def _resolve_workspace_root(ws: Path) -> Path:
+    """Module/framework-scoped path -> workspace root.
+
+    Mirrors build.py::_resolve_workspace_root: mkmk always emits the Runtime
+    View under <root>/<arch>/, never under the module or framework dir.
+    """
+    if ws.name.endswith(".m") and ws.parent.name.endswith(".edu"):
+        return ws.parent.parent
+    if ws.name.endswith(".edu"):
+        return ws.parent
+    return ws
+
+
+def _declared_frameworks(ctrl: Path) -> set:
+    """Framework names (with .edu) declared in a CATSysCtrlWNTN.ctrl.
+
+    Only the '/'-prefixed framework lines are read. The DLL lines that follow
+    them are deliberately not parsed: the pairing semantics are undocumented
+    and a guessed rule would only manufacture false positives.
+    """
+    names = set()
+    for raw in ctrl.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if line.startswith("/") and line.endswith(".edu"):
+            names.add(line[1:])
+    return names
+
+
+def _built_libraries(fw: Path, bin_dir: Path) -> list:
+    """DLL names this framework already ships into the Runtime View bin dir.
+
+    mkmk names a library after its module directory (<Module>.m -> <Module>.dll),
+    so the module list is the only source used here. Dictionary `lib<X>` columns
+    are deliberately not read: a framework may declare components that live in
+    another framework's library, and flagging that would be a false positive.
+
+    A DLL that is not on disk is not a runtime exposure: a first build cannot
+    register what it has not produced yet, so it must never be flagged.
+    """
+    if not bin_dir.is_dir():
+        return []
+    present = {p.name for p in bin_dir.glob("*.dll")}
+    candidates = {f"{m.name[:-2]}.dll" for m in fw.glob("*.m") if m.is_dir()}
+    return sorted(c for c in candidates if c in present)
+
+
+def _check_ctrl_registration(ws: Path) -> list:
+    """Workspace-level: a framework that ships a DLL but is absent from .ctrl.
+
+    CATIA's loader silently refuses a DLL that is not declared in the Runtime
+    View's CATSysCtrlWNTN.ctrl — the toolbar icon simply never appears, with
+    no error anywhere. Compilation cannot see that, so the gate checks it.
+
+    Fail-open by construction: no .ctrl file (fresh workspace, test fixture,
+    the 0-byte installation default) means nothing to check, never an error.
+    """
+    root = _resolve_workspace_root(ws)
+    if not root.is_dir():
+        return []
+    findings = []
+    for arch in sorted(root.iterdir()):
+        if not arch.is_dir() or arch.name.startswith("."):
+            continue
+        ctrl = arch / "code" / "dictionary" / "CATSysCtrlWNTN.ctrl"
+        if not ctrl.is_file():
+            continue
+        declared = _declared_frameworks(ctrl)
+        bin_dir = arch / "code" / "bin"
+        for fw in sorted(root.iterdir()):
+            if not fw.is_dir() or fw.name.startswith("."):
+                continue
+            if not fw.name.endswith(".edu") or fw.name in declared:
+                continue
+            dlls = _built_libraries(fw, bin_dir)
+            if not dlls:
+                continue
+            extra = f" (+{len(dlls) - 1} more)" if len(dlls) > 1 else ""
+            fix = " ".join(f"'{d}'" for d in dlls)
+            findings.append({
+                "module": fw.name,
+                "rule": "dictionary",
+                "severity": "error",
+                "file": str(ctrl),
+                "message": (
+                    f"framework '{fw.name}' ships {dlls[0]}{extra} into the "
+                    f"Runtime View but is not declared in CATSysCtrlWNTN.ctrl — "
+                    f"CATIA refuses it at load time with no error (missing icon)"
+                ),
+                "suggestion": (
+                    f"append '/{fw.name}' then {fix} to {ctrl}"
+                ),
+                "symbol": fw.name,
+                "evidence": "runtime_view",
+            })
+    return findings
+
+
 def run_gate(
     workspace,
     skip: bool = False,
@@ -131,6 +228,15 @@ def run_gate(
                                      "symbol": _symbol_of(i),
                                      "evidence": _evidence_of(i)})
 
+        # Workspace-level .ctrl trust list. Wrapped separately so a failure
+        # here cannot discard the module-level findings — those stay able to
+        # BLOCK even if this check misbehaves.
+        ctrl_error = None
+        try:
+            findings.extend(_check_ctrl_registration(ws))
+        except Exception as e:
+            ctrl_error = str(e)
+
         errors = sum(1 for f in findings if f["severity"] == "error")
         warnings = len(findings) - errors
         decision = "BLOCK" if errors else ("WARN" if warnings else "PASS")
@@ -154,6 +260,8 @@ def run_gate(
                 "stage": stage}
         if audit_warning:
             res["telemetry_audit_warning"] = audit_warning
+        if ctrl_error:
+            res["ctrl_error"] = ctrl_error
         return res
     except Exception as e:
         # Fail-open: the gate is advisory infrastructure; a gate bug must
