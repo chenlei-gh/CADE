@@ -110,8 +110,12 @@ class MethodIndex:
                 for rec in data.get("header_classes", []):
                     names = {m.split("(", 1)[0].strip()
                              for m in rec.get("methods", [])}
-                    if names:
-                        mi._methods.setdefault(rec["name"], set()).update(names)
+                    # Register the type even with no methods. Dropping it made
+                    # has_type() False, which makes method_exists() return None
+                    # ("can't judge") and the verifier skip the type silently --
+                    # so a real class with only non-pure-virtual methods was
+                    # never checked at all.
+                    mi._methods.setdefault(rec["name"], set()).update(names)
                 CACHE_STATS["rebuilt"] += 1
                 if json_mtime is not None:
                     mi._save_disk_cache(skill_root, json_mtime)

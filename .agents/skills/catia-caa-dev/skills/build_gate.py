@@ -57,6 +57,22 @@ def _append_log(records: list):
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
+def _in_dot_dir(path: Path, root: Path) -> bool:
+    """True when path sits under a dot-directory below root.
+
+    CADE writes every change into <root>/.caa_backups/<stamp>/modified/,
+    which mirrors whole frameworks. Those copies are history, not sources:
+    scanning them reports findings against code nobody builds, and a fixed
+    module would keep reporting forever. Only components BELOW root count,
+    so a workspace that itself lives under e.g. ~/.config is unaffected.
+    """
+    try:
+        parts = path.relative_to(root).parts
+    except ValueError:
+        return False
+    return any(p.startswith(".") for p in parts)
+
+
 def _resolve_workspace_root(ws: Path) -> Path:
     """Module/framework-scoped path -> workspace root.
 
@@ -212,8 +228,10 @@ def run_gate(
         elif ws.name.endswith(".edu") and ws.is_dir():
             modules = [m for m in sorted(ws.glob("*.m")) if m.is_dir()]
         else:
-            modules = [m for fw in sorted(ws.rglob("*.edu")) if fw.is_dir()
-                       for m in sorted(fw.glob("*.m")) if m.is_dir()]
+            modules = [m for fw in sorted(ws.rglob("*.edu"))
+                       if fw.is_dir() and not _in_dot_dir(fw, ws)
+                       for m in sorted(fw.glob("*.m"))
+                       if m.is_dir() and not _in_dot_dir(m, ws)]
 
         findings, files_checked = [], 0
         for mod in modules:

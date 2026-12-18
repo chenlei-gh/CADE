@@ -176,6 +176,10 @@ class CodeVerifier:
         else:
             # verifier.py lives at {skill_root}/skills/verifier.py
             self._skill_root = Path(__file__).resolve().parent.parent
+        # Module root for the file currently being checked. Set by
+        # verify_module so the own-header check can look for the header on
+        # disk; None under verify_file (content-only, no filesystem).
+        self._module_root: Optional[Path] = None
 
     def verify_module(self, module_path: str | Path) -> CodeVerifyResult:
         """
@@ -189,6 +193,7 @@ class CodeVerifier:
         """
         module = Path(module_path)
         self.issues = []
+        self._module_root = module
         files_checked = 0
 
         # Check source files
@@ -231,6 +236,7 @@ class CodeVerifier:
                 self._check_dictionary(f)
                 files_checked += 1
 
+        self._module_root = None
         return self._build_result(files_checked)
 
     def verify_file(self, file_path: str, content: str) -> List[CodeIssue]:
@@ -245,6 +251,7 @@ class CodeVerifier:
             List of CodeIssue found
         """
         self.issues = []
+        self._module_root = None
         path = Path(file_path)
 
         if path.suffix == ".cpp":
@@ -318,18 +325,50 @@ class CodeVerifier:
                            f"(expected one of: {', '.join(REGISTRATION_MACROS)})",
                            "Add: CATCreateClass(MyClass) or CATImplementClass(...)")
 
-        # Should include its own header
+        # Should include its own header. Three facts the old check ignored:
+        #  - the header may not exist at all (then including it is impossible,
+        #    and suggesting it sends the reader after a file that isn't there);
+        #  - the real header may be .hpp (clipper.cpp includes clipper.hpp);
+        #  - the .cpp may carry no code at all. A file that is nothing but
+        #    comments (a deprecated placeholder kept only so an existing
+        #    Imakefile SOURCES line still resolves) has nothing to include.
         base = Path(filename).stem
-        header = f'{base}.h'
-        if f'#include "{header}"' not in content and f'#include "I{base}.h"' not in content:
-            self._warn("include", str(path), 0,
-                      f"Missing #include for own header '{header}'",
-                      f'Add: #include "{header}"')
+        variants = (f'{base}.h', f'I{base}.h', f'{base}.hpp', f'I{base}.hpp')
+        if not any(f'#include "{v}"' in content for v in variants) \
+                and self._blank_noise(content).strip():
+            if self._module_root is None:
+                # No filesystem to check against (verify_file / pre-write):
+                # keep the original name-based advice.
+                self._warn("include", str(path), 0,
+                          f"Missing #include for own header '{base}.h'",
+                          f'Add: #include "{base}.h"')
+            else:
+                on_disk = self._own_header_on_disk(base)
+                if on_disk:
+                    self._warn("include", str(path), 0,
+                              f"Missing #include for own header '{on_disk}'",
+                              f'Add: #include "{on_disk}"')
+                # No such header anywhere in the module: including it is
+                # impossible, so there is nothing to warn about.
 
         # Check #include references
         self._check_includes(path, content)
         self._check_base_classes(path, content)
         self._check_method_calls(path, content)
+
+    def _own_header_on_disk(self, base: str):
+        """Find this .cpp's own header in the module.
+
+        Returns the header file name to suggest, or None when no such header
+        exists anywhere in the module. Only meaningful when self._module_root
+        is set; the caller checks that first.
+        """
+        root = self._module_root
+        for name in (f"{base}.h", f"I{base}.h", f"{base}.hpp", f"I{base}.hpp"):
+            for sub in ("src", "LocalInterfaces", "PublicInterfaces"):
+                if (root / sub / name).is_file():
+                    return name
+        return None
 
     def _check_h_content(self, path: Path, content: str):
         """Check a .h declaration file"""
@@ -607,7 +646,84 @@ class CodeVerifier:
         r'\b(CAT[A-Za-z0-9_]*?)(?:_var)?\s*[\*&]?\s*([a-zA-Z_]\w*)\s*[,;=)]'
     )
     # Method call on a variable:  spCont->GetAllChildren(  /  spCont.ListMembersHere(
-    _CALL_RE = re.compile(r'\b(\w+)\s*(?:->|\.)\s*(\w+)\s*\(')
+    # The receiver and the '(' must share a line: '\s*' between them used to
+    # span newlines, so a comment ending in 'here.' followed by a statement
+    # was read as the member access 'here->LogDiag('.
+    #
+    # A negative lookbehind rejects a receiver that is itself the tail of a
+    # member chain: in 'rec.instName.empty()' the real receiver is the
+    # std::string member rec.instName, but the pattern reported 'instName'
+    # and then judged std::string's empty() against whatever unrelated
+    # declaration the bare name 'instName' happened to have elsewhere in the
+    # file (a CATUnicodeString local). Same for 'ioIdx.name.insert(mb)'.
+    _CALL_RE = re.compile(
+        r'(?<![.\w])\b(\w+)[ \t]*(?:->|\.)[ \t]*(\w+)[ \t]*\(')
+
+    # Comments and string literals, blanked out before declaration/call scanning.
+    # Replaced by same-length spaces so offsets (and therefore line numbers)
+    # stay identical to the original content.
+    _NOISE_RE = re.compile(
+        r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',
+        re.DOTALL)
+
+    @staticmethod
+    def _blank_noise(content: str) -> str:
+        """Replace comments and string literals with spaces, preserving offsets."""
+        return CodeVerifier._NOISE_RE.sub(
+            lambda m: " " * len(m.group(0)), content)
+
+    @staticmethod
+    def _brace_blocks(code: str):
+        """[(open, close)] for every '{' ... '}' pair, innermost pairs included.
+
+        Preprocessor conditionals inside a class body (#if / #endif) leave the
+        brace nesting untouched, so this stays a faithful depth map even though
+        it does not understand the directives themselves.
+        """
+        stack, blocks = [], []
+        for i, c in enumerate(code):
+            if c == '{':
+                stack.append(i)
+            elif c == '}' and stack:
+                blocks.append((stack.pop(), i))
+        blocks.sort()
+        return blocks
+
+    @staticmethod
+    def _innermost_block(blocks, offset: int):
+        """The '{' offset of the innermost block containing `offset`, or None
+        when `offset` is at file scope."""
+        best = None
+        for open_i, close_i in blocks:
+            if open_i < offset < close_i:
+                if best is None or open_i > best:
+                    best = open_i
+        return best
+
+    @classmethod
+    def _resolve_type(cls, offset: int, candidates, blocks):
+        """CAA type of the declaration of one name that is visible at `offset`.
+
+        `candidates` is the sorted [(decl_offset, type)] list for a single
+        variable name. A declaration is visible only when it precedes the call
+        AND its block encloses the call site: a file-scope declaration is
+        visible everywhere after it, a declaration inside a block only within
+        that block. Anything else is a different entity that merely shares the
+        name — a class member reached through implicit `this`, or a same-named
+        local in an unrelated function — and judging the call against it is a
+        false positive (CAAPtsCopyPaste.cpp: `name` is a CATUnicodeString
+        local in one function and an unordered_set member of the struct whose
+        methods use `name.find(...)`).
+        """
+        call_block = cls._innermost_block(blocks, offset)
+        enclosing = {b[0] for b in blocks if b[0] < offset < b[1]}
+        for decl_off, cat_type in reversed(candidates):
+            if decl_off >= offset:
+                continue
+            decl_block = cls._innermost_block(blocks, decl_off)
+            if decl_block is None or decl_block in enclosing:
+                return cat_type
+        return None
 
     def _check_method_calls(self, path: Path, content: str):
         """Check var->Method() calls against the receiver's declared CAA type.
@@ -618,26 +734,46 @@ class CodeVerifier:
         the same file; unknown types and unknown methods are skipped silently
         (warning only when the receiver type is known AND the method is
         verifiably absent from it and all ancestors).
+
+        A variable name may legitimately be reused for different types in one
+        file (two scopes, two loops). The old map kept only the last
+        declaration and judged every call against it; here each call is
+        resolved against the nearest declaration ABOVE it, so a later
+        declaration never invalidates an earlier call.
         """
         mi = self._load_method_index()
         if mi is None:
             return
 
-        # 1. Build var → CAT-type map from declarations in this file
-        var_types = {}
-        for m in self._VAR_DECL_RE.finditer(content):
+        code = self._blank_noise(content)
+
+        # 1. Collect declarations with their position: (offset, var, type)
+        decls = []
+        for m in self._VAR_DECL_RE.finditer(code):
             cat_type, var = m.group(1), m.group(2)
             if mi.has_type(cat_type):
-                var_types[var] = cat_type
-        if not var_types:
+                decls.append((m.start(), var, cat_type))
+        if not decls:
             return
+        by_var = {}
+        for off, var, cat_type in decls:
+            by_var.setdefault(var, []).append((off, cat_type))
+        for lst in by_var.values():
+            lst.sort()
 
-        # 2. Check calls on those vars (each pair reported once)
+        blocks = self._brace_blocks(code)
+
+        # 2. Check calls on those vars (each type/method pair reported once).
         seen = set()
-        for m in self._CALL_RE.finditer(content):
+        for m in self._CALL_RE.finditer(code):
             var, method = m.group(1), m.group(2)
-            cat_type = var_types.get(var)
-            if not cat_type or (cat_type, method) in seen:
+            candidates = by_var.get(var)
+            if not candidates:
+                continue
+            cat_type = self._resolve_type(m.start(), candidates, blocks)
+            if cat_type is None:
+                continue  # no declaration of this name is visible here
+            if (cat_type, method) in seen:
                 continue
             seen.add((cat_type, method))
             ok = mi.method_exists(cat_type, method)

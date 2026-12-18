@@ -329,15 +329,57 @@ _HDR_CLASS_RE = re.compile(
     r'class\s+(?:ExportedBy\w+\s+)?(CATI\w+|CAT\w+)\s*(?::\s*public\s+[\w:]+)?\s*\{',
     re.MULTILINE,
 )
-# Matches "virtual <ret> Name(args) [const] = 0;" pure-virtual declarations.
-_HDR_METHOD_RE = re.compile(
-    r'virtual\s+[\w:<>*&,\s]+?\s+(\w+)\s*\(([^;{}]*?)\)\s*(?:const\s*)?=\s*0\s*;',
-    re.MULTILINE,
-)
+# Member-function declarations are extracted by a linear scanner
+# (_split_statements / _method_of), NOT by one big regex. The old regex only
+# matched "virtual <ret> Name(args) [const] = 0;", which dropped every
+# non-pure-virtual method and every parenthesised return type such as
+# CATLISTV(CATISpecObject_var)& -- and a class whose methods all fell outside
+# that shape lost its whole method table.
+#
+# A single regex covering all those shapes needs nested quantifiers and
+# backtracks catastrophically on the CATLIST*_Define.h macro headers
+# (2s for one 69KB file). The scanner below is O(n): full B28 scan in ~2s.
 _HDR_ENUM_RE = re.compile(r'enum\s+(\w+)?\s*\{([^}]*)\}', re.MULTILINE)
 _HDR_ENUM_VALUE_RE = re.compile(
     r'^\s*(\w+)\s*(?:=\s*[^,/]+)?\s*,?\s*(?://\s*(.*))?$'
 )
+
+# Comments and string literals are blanked (same length, so offsets hold)
+# before statement splitting, so a ';' or '(' inside a comment cannot split
+# a declaration or hide its parameter list.
+_HDR_NOISE_RE = re.compile(
+    r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',
+    re.DOTALL,
+)
+# Trailing part of a member declaration: cv-qualifiers, calling convention,
+# pure/default/deleted, or an inline body.
+_HDR_TAIL_RE = re.compile(
+    r'^(?:\s*(?:const|volatile|override|final|noexcept|__stdcall|CATSTDCALL'
+    r'|throw\s*\([^)]*\)|=\s*(?:0|default|delete)))*\s*(?:\{.*\})?\s*$',
+    re.DOTALL,
+)
+# The declared name is the last token before the final '(' group. 'operator'
+# spellings are kept whole so operator overloads do not register as 'operator'.
+_HDR_NAME_RE = re.compile(r'(?:operator\s*[^\s(]*|~?[A-Za-z_]\w*)$')
+# Leading preprocessor lines of a statement. _split_statements cuts on ';', so
+# a declaration guarded by '#if ... #endif' arrives as
+# '#endif\n  virtual list<CATRep> * GetChildren()' -- the '#' entry in
+# _HDR_SKIP_PREFIX then discarded the whole declaration, silently dropping
+# every method inside a conditional block (CATRep::GetChildren,
+# CAT3DViewpoint::Set, CAT3DCustomRep::AddGP, ...).
+_HDR_LEADING_PP_RE = re.compile(r'^(?:\s*#[^\n]*\n)+')
+_HDR_SKIP_PREFIX = (
+    "friend", "typedef", "using", "#", "static_assert",
+    "return", "CATDeclare", "CATLISTP_DECLARE", "CATLISTV_DECLARE",
+)
+_HDR_KEYWORDS = {
+    "if", "for", "while", "switch", "return", "sizeof", "catch",
+    "do", "else", "case", "throw", "new", "delete", "this",
+}
+
+
+def _blank_noise(text: str) -> str:
+    return _HDR_NOISE_RE.sub(lambda m: " " * len(m.group(0)), text)
 
 
 def _find_matching_brace(text: str, open_brace_pos: int) -> int:
@@ -358,8 +400,86 @@ def _find_matching_brace(text: str, open_brace_pos: int) -> int:
     return i
 
 
+def _split_statements(body: str):
+    """Yield top-level statements of a class body.
+
+    Tracks paren and brace depth so a ';' inside a parameter list or an
+    inline method body does not cut a declaration in half. Linear in body
+    length; no regex.
+    """
+    pd = bd = 0
+    start = 0
+    for i, c in enumerate(body):
+        if c == '(':
+            pd += 1
+        elif c == ')':
+            if pd:
+                pd -= 1
+        elif c == '{':
+            if pd == 0:
+                bd += 1
+        elif c == '}':
+            if pd == 0 and bd > 0:
+                bd -= 1
+                if bd == 0:
+                    yield body[start:i + 1]
+                    start = i + 1
+        elif c == ';' and pd == 0 and bd == 0:
+            yield body[start:i]
+            start = i + 1
+    tail = body[start:]
+    if tail.strip():
+        yield tail
+
+
+def _top_paren_groups(s: str):
+    """(open, close) index pairs for every top-level paren group in s."""
+    groups, depth, start = [], 0, None
+    for i, c in enumerate(s):
+        if c == '(':
+            if depth == 0:
+                start = i
+            depth += 1
+        elif c == ')':
+            if depth:
+                depth -= 1
+                if depth == 0 and start is not None:
+                    groups.append((start, i))
+                    start = None
+    return groups
+
+
+def _method_of(stmt: str):
+    """(name, args) when stmt is a member-function declaration, else None.
+
+    The LAST top-level paren group is the parameter list: this is what lets a
+    parenthesised return type such as CATLISTV(CATISpecObject_var)& through.
+    """
+    st = stmt.strip()
+    # Drop leading '#if/#else/#endif' lines before the keyword screen: they are
+    # not what makes the statement a non-method, the remaining text is.
+    st = _HDR_LEADING_PP_RE.sub('', st).strip()
+    if not st or st.startswith(_HDR_SKIP_PREFIX):
+        return None
+    groups = _top_paren_groups(st)
+    if not groups:
+        return None
+    open_i, close_i = groups[-1]
+    head = st[:open_i].rstrip()
+    m = _HDR_NAME_RE.search(head)
+    if not m:
+        return None
+    name = m.group(0).strip()
+    if not name or name in _HDR_KEYWORDS:
+        return None
+    if not _HDR_TAIL_RE.match(st[close_i + 1:]):
+        return None
+    args = " ".join(st[open_i + 1:close_i].split())
+    return name, args
+
+
 def parse_header_file(path: Path, framework: str, catia_root: Path = None):
-    """Extract interface classes (name + pure-virtual method signatures) and
+    """Extract interface classes (name + member method signatures) and
     enums (name + value list, keeping any trailing '// Comment' which is
     often the only place an enum value's real meaning is documented) from a
     single SDK header file."""
@@ -369,6 +489,7 @@ def parse_header_file(path: Path, framework: str, catia_root: Path = None):
         return [], []
 
     rel_file = _rel(path, catia_root) if catia_root else str(path)
+    text = _blank_noise(text)
 
     classes = []
     for m in _HDR_CLASS_RE.finditer(text):
@@ -376,10 +497,16 @@ def parse_header_file(path: Path, framework: str, catia_root: Path = None):
         body_end = _find_matching_brace(text, m.end())
         body = text[m.end():body_end]
         methods = []
-        for meth_m in _HDR_METHOD_RE.finditer(body):
-            meth_name = meth_m.group(1)
-            args = " ".join(meth_m.group(2).split())
-            methods.append(f"{meth_name}({args})")
+        seen = set()
+        for stmt in _split_statements(body):
+            r = _method_of(stmt)
+            if not r:
+                continue
+            sig = f"{r[0]}({r[1]})"
+            if sig in seen:
+                continue
+            seen.add(sig)
+            methods.append(sig)
         classes.append({
             "name": name,
             "framework": framework,
