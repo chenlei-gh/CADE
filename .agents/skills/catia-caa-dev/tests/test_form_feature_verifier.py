@@ -162,10 +162,16 @@ class TestFormFeatureVerifier(unittest.TestCase):
     def test_07_cli_driver_execution(self):
         """Verify tools/verify_form_feature.py CLI works."""
         driver_path = SKILL_ROOT / "tools" / "verify_form_feature.py"
+        # The probe template contains CJK, so the child writes UTF-8. Without an
+        # explicit encoding the parent decodes with the console code page (GBK
+        # here), the reader thread raises UnicodeDecodeError, and proc.stdout
+        # comes back None - a failure of this harness, not of the driver.
         proc = subprocess.run(
             [sys.executable, str(driver_path), "--generate-probe", "CAADateStampSolid"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
         )
         self.assertIn("CAADateStampSolidProbe", proc.stdout)
@@ -240,6 +246,46 @@ class TestFormFeatureVerifier(unittest.TestCase):
         self.assertEqual(res["items"]["P2_double_click_edit"]["status"], "NOT_EVALUATED")
         # An absent block is not a violation: the older probe simply cannot answer.
         self.assertEqual(len(res["violations"]), 0)
+
+    def test_13_legacy_t11_alias_scores_p2(self):
+        """A hand-written probe emitting T11_edit_entry must still score P2.
+
+        T11 and P2 both carry only status/details, so the alias is a pure
+        rename and its status is as trustworthy as the canonical one.
+        """
+        mode_a = self._mode_a_all_pass()
+        mode_a["T11_edit_entry"] = {"status": "PASS", "details": "activate ok"}
+        res = evaluate_mode_a_form_feature({"mode_a_form_feature": mode_a})
+        self.assertEqual(res["items"]["P2_double_click_edit"]["status"], "PASS")
+        self.assertEqual(len(res["violations"]), 0)
+
+    def test_14_legacy_t10_alias_never_scores_p1(self):
+        """T10_parm_publisher must NOT be promoted to a P1 verdict.
+
+        The alias carries only status/details, so it cannot prove that children
+        exist and answer CATICkeParm - the 2026-12-08 empty-panel incident.
+        Scoring it would reopen that hole, so it stays NOT_EVALUATED.
+        """
+        mode_a = self._mode_a_all_pass()
+        mode_a["T10_parm_publisher"] = {"status": "PASS", "details": "direct=30"}
+        res = evaluate_mode_a_form_feature({"mode_a_form_feature": mode_a})
+        self.assertEqual(res["items"]["P1_parm_panel"]["status"], "NOT_EVALUATED")
+        self.assertIn("T10_parm_publisher", res["items"]["P1_parm_panel"]["details"])
+        # No verdict means no violation: an unscored alias is not a failure.
+        self.assertEqual(len(res["violations"]), 0)
+
+    def test_15_canonical_key_wins_over_alias(self):
+        """When both keys are present the canonical structured block decides."""
+        mode_a = self._mode_a_all_pass()
+        mode_a["P1_parm_panel"] = {
+            "publisher_qi": True,
+            "all_children_count": 0,
+            "cke_parm_count": 0,
+        }
+        mode_a["T10_parm_publisher"] = {"status": "PASS", "details": "stale alias"}
+        res = evaluate_mode_a_form_feature({"mode_a_form_feature": mode_a})
+        self.assertEqual(res["items"]["P1_parm_panel"]["status"], "FAIL")
+        self.assertTrue(any("PARM_PANEL_FAILURE" in v for v in res["violations"]))
 
     def test_12_probe_emits_parm_panel_block(self):
         """The generated probe source must collect P1/P2, or E is unreachable."""

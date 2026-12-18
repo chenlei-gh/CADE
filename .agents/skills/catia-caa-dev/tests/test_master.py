@@ -146,7 +146,7 @@ VERIFY_STRINGS = {
     "test_form_feature_developer.py": "Form Feature Developer: 11/11 tests passed.",
     "test_tool_object_developer.py": "Tool Object Developer: 7/7 tests passed.",
     "test_mount_selector.py": "Mount Selector Facade: 6/6 tests passed.",
-    "test_form_feature_verifier.py": "Form Feature Verifier: 12/12 tests passed.",
+    "test_form_feature_verifier.py": "Form Feature Verifier: 15/15 tests passed.",
     "test_mff_kernel_routing.py": "MFF Kernel Routing: 8/8 tests passed.",
     "test_token_audit.py": "",
     "test_phase1_enhancements.py": "Phase 1 Enhancement Tests Complete",

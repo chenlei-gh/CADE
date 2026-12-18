@@ -187,7 +187,33 @@ def evaluate_mode_a_form_feature(
     # that CATIParmPublisher is reachable, that it publishes at least one
     # child, and that at least one child answers CATICkeParm. A payload that
     # omits the block stays NOT_EVALUATED; it is never promoted to PASS.
+    #
+    # Legacy key aliases. Hand-written probes built before the template settled
+    # on the P1/P2 names emit "T10_parm_publisher" / "T11_edit_entry" instead
+    # (e.g. CAADateStampProbeCmd). The canonical key always wins when both are
+    # present, so an alias can never override a newer structured payload.
+    #
+    # P2 is a pure rename: canonical and alias both carry only status/details,
+    # so an alias status is as trustworthy as the canonical one.
+    #
+    # P1 is NOT a pure rename. The alias carries only status/details, and a
+    # status flag alone cannot prove that children exist and answer CATICkeParm
+    # - which is exactly the 2026-12-08 empty-panel incident test_09 guards.
+    # So an alias P1 is reported for what it is (NOT_EVALUATED, details kept)
+    # and never scored; only the canonical structured block can produce PASS
+    # or FAIL. Aliasing must not reopen that hole.
     p1 = mode_a.get("P1_parm_panel")
+    p1_alias = mode_a.get("T10_parm_publisher") if p1 is None else None
+    if p1 is None and isinstance(p1_alias, dict):
+        results["P1_parm_panel"] = {
+            "status": "NOT_EVALUATED",
+            "evidence": "NONE",
+            "details": (
+                "legacy key T10_parm_publisher carries status/details only; "
+                "P1 needs publisher_qi/all_children_count/cke_parm_count. "
+                "Alias details: " + str(p1_alias.get("details", ""))
+            ),
+        }
     if isinstance(p1, dict):
         qi = p1.get("publisher_qi", False)
         n_children = p1.get("all_children_count", 0)
@@ -216,6 +242,8 @@ def evaluate_mode_a_form_feature(
             violations.append("PARM_PANEL_FAILURE: " + "; ".join(p1_problems))
 
     p2 = mode_a.get("P2_double_click_edit")
+    if p2 is None:
+        p2 = mode_a.get("T11_edit_entry")
     if isinstance(p2, dict):
         p2_st = p2.get("status", "NOT_EVALUATED")
         results["P2_double_click_edit"] = {
