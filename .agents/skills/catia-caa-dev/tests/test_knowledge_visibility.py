@@ -140,8 +140,15 @@ ck("CATIAScene → attributed to CATNewSceneFeat",
 # The load-bearing distinction: present in .dic does NOT mean callable.
 ck("CATIAScene → callability caveat present", bool(r.get("caveat")),
    str(r.get("caveat", ""))[:60])
-ck("CATIAScene → no public header recorded",
-   (r.get("header_presence") or {}).get("CATIAScene", {}).get("public_header") is False,
+# CATIAScene.h is an IDL-generated Automation header under PublicGenerated/.
+# It was invisible to the header map until that directory was indexed, which
+# is why this used to assert "no public header recorded". Asserting the
+# positive now also guards the indexing: a header map that stops scanning
+# PublicGenerated/ fails here instead of silently regressing to the old
+# false "fabricated header" verdict.
+_hp = (r.get("header_presence") or {}).get("CATIAScene", {})
+ck("CATIAScene → IDL-generated header indexed",
+   _hp.get("public_header") is True and _hp.get("framework") == "OSMInterfaces",
    str(r.get("header_presence")))
 
 # [7] P1 — absence is also a verdict, with a usable number behind it
