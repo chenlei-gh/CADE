@@ -223,6 +223,21 @@ class HeaderMap:
                 for hdr in cpi_dir.glob("*.h"):
                     stem = hdr.stem
                     if stem not in self._map:
+                        # First module that provides it wins
+                        self._map[stem] = (mod_names[0] if mod_names else fw_name, fw_name)
+
+            # Also check PublicGenerated/ (IDL-generated Automation headers).
+            # CATIAProduct.h, CATIAScenes.h, CATIAPosition.h and friends live
+            # here, not in PublicInterfaces/. Omitting this directory made
+            # verifier._check_includes report real headers as "fabricated",
+            # blocking the build gate on valid Automation code.
+            # PublicGenerated/<arch>/ is scanned for every architecture; the
+            # header stems are identical across arches, so first-wins is safe.
+            pg_dir = fw_dir / "PublicGenerated"
+            if pg_dir.is_dir():
+                for hdr in pg_dir.rglob("*.h"):
+                    stem = hdr.stem
+                    if stem not in self._map:
                         self._map[stem] = (mod_names[0] if mod_names else fw_name, fw_name)
 
 
