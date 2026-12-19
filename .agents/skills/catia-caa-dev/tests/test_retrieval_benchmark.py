@@ -121,10 +121,20 @@ ck("api_registry non-empty", _h["api_registry"]["apis"] > 0,
 #     Why: knowledge/frameworks/*.md (148 files) went unindexed for
 #     months because index.yaml only recorded a file count, not real
 #     table rows — this guards against that class of silent gap.
+#
+#     knowledge/experimental/ is excluded on purpose: it is the chain
+#     explorer's isolation area for unreviewed, automatically recovered
+#     candidates. chain_explorer.py states they are stored there
+#     "NEVER polluting official catalog/index.yaml", and the candidate
+#     files carry a SECURITY NOTICE saying they are isolated from
+#     official knowledge. Indexing them would promote unreviewed
+#     content into search results, so the inverse is asserted below.
 # ═══════════════════════════════════════════════════════════════
 print("\n[5] Catalog coverage vs. disk")
 indexed_files = {e.file for e in _cat.entries if e.file}
+EXPERIMENTAL = "knowledge/experimental"
 missing = []
+experimental_seen = []
 for sub in ("knowledge", "patterns", "playbooks", "capabilities"):
     d = SKILL / sub
     if not d.is_dir():
@@ -133,12 +143,22 @@ for sub in ("knowledge", "patterns", "playbooks", "capabilities"):
         if p.name == "README.md":
             continue
         rel = p.relative_to(SKILL).as_posix()
+        if rel.startswith(EXPERIMENTAL + "/"):
+            experimental_seen.append(rel)
+            continue
         if rel not in indexed_files:
             missing.append(rel)
 
 ck("all knowledge/pattern/playbook/capability .md files are indexed",
    len(missing) == 0,
    f"{len(missing)} missing" + (f": {missing[:5]}" if missing else ""))
+
+ck("experimental candidates stay out of the official catalog",
+   not any(rel in indexed_files for rel in experimental_seen),
+   f"{len(experimental_seen)} candidate(s) isolated"
+   if not any(rel in indexed_files for rel in experimental_seen)
+   else "leaked: "
+        + str([r for r in experimental_seen if r in indexed_files][:5]))
 
 print("\n-- health JSON --")
 print(json.dumps(_h, indent=2, ensure_ascii=False))

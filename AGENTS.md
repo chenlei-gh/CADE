@@ -99,6 +99,16 @@
   一律保持 `DEFAULT_ASSET_CONFIG` 不变。**不要**为了省事直接删
   `DEFAULT_ASSET_CONFIG.excluded_dir_names` 里的 `.agents`——那会污染所有
   CAA 工作区的 provenance 审计。回归测试：`test_intent_gate.py` [25]/[26]（92/92）。
+- **自仓库判据的依赖条件（2026-12-19 记录，勿高估其健壮性）：**
+  上述身份判据依赖一个**部署前提**——闸门必须以 CADE 仓库内的副本为准。
+  当前成立，因为 FSWorkspaces 的 hook 指向 CADE 仓库的闸门（`_is_self_repo()`
+  比较 `<ws>/.agents/skills/catia-caa-dev` 与闸门自身 `SKILL_ROOT`）。
+  **一旦有人把 hook 改指向镜像副本里的闸门**（`D:\Vault\FSWorkspaces\.agents`），
+  该判据对 FSWorkspaces 会**翻转为真**，于是 FSWorkspaces 的 `.agents` 将被
+  当作自仓库，templates 之外的 `.py` 以外文件不再受控——而它本来就不该受控，
+  真正风险是判据语义变得不可预测。镜像副本目前与源码 byte-identical，
+  **当前改动本身是安全的**；风险只在未来重新指向时显现。
+  重新指向 hook 时，应同步复核本条与 `test_intent_gate.py` [26]。
 - 本规范约束的是 **Agent 行为**；用户本人或非 Zed 工具直接编辑文件时不受其约束。
 
 ## 5. 待补（暂缓项）
