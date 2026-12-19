@@ -131,6 +131,10 @@ SUITES = {
     "Package C3 Evidence": "test_package_c3_evidence.py",
     "Package E5 Driver": "test_package_e5_driver.py",
     "Workshop Application": "test_workshop_application.py",
+    # ── Template include completeness (C2027 / C2065 regression guards) ──
+    "Template Include Guards": "test_template_include_guards.py",
+    # ── Write-epoch snapshot invalidation (ActionContext TTL regression guard) ──
+    "Snapshot Invalidation": "test_snapshot_invalidation.py",
     }
 
 SKIP_SLOW = {"Int-1 Build & Run"}  # Skips CATIA start/stop in quick mode
@@ -203,6 +207,8 @@ VERIFY_STRINGS = {
     "test_package_c3_evidence.py": "C3 evidence: 20/20 tests passed.",
     "test_package_e5_driver.py": "E5 driver: 15/15 tests passed.",
     "test_workshop_application.py": "Workshop Application Tests Complete: 62/62 passed.",
+    "test_template_include_guards.py": "ALL TESTS PASSED",
+    "test_snapshot_invalidation.py": "ALL SNAPSHOT INVALIDATION TESTS PASSED",
     }
 
 

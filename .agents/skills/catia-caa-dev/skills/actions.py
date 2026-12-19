@@ -72,6 +72,7 @@ from meta_model import (
     Workbench,
     WorkspaceSnapshot,
 )
+import snapshot_invalidation
 from utils import Logger, output_json, render_template
 
 # ─── ActionContext ───────────────────────────────────────────────
@@ -91,6 +92,7 @@ class ActionContext:
         self._snapshot = None
         self._snapshot_file_count = 0
         self._snapshot_mtime = 0
+        self._snapshot_epoch = snapshot_invalidation.current()
         self._cache_ttl = 5
         from meta_model import SnapshotHistory
 
@@ -103,6 +105,7 @@ class ActionContext:
             return self._snapshot
         self._snapshot = WorkspaceAnalyzer(self.workspace_root).analyze()
         self._snapshot_file_count, self._snapshot_mtime = self._workspace_signature()
+        self._snapshot_epoch = snapshot_invalidation.current()
         return self._snapshot
 
     def refresh(self, force: bool = False, label: str = "") -> WorkspaceSnapshot:
@@ -163,6 +166,14 @@ class ActionContext:
     def _is_stale(self) -> bool:
         """Check if snapshot is stale (files changed, created, or deleted)"""
         import time
+
+        # This process wrote to a workspace since the snapshot was taken
+        # (ChangeSet apply / rollback). That change is known to be real, so it
+        # must never be hidden by the TTL below — otherwise create_module
+        # followed by create_command on the same context reports the module as
+        # missing. See snapshot_invalidation for the full rationale.
+        if snapshot_invalidation.current() != self._snapshot_epoch:
+            return True
 
         if time.time() - getattr(self, "_last_check", 0) < self._cache_ttl:
             return False

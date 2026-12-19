@@ -26,9 +26,19 @@ from unittest import mock
 
 SKILL = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL / "skills"))
+sys.path.insert(0, str(Path(__file__).parent))
 
 import mcp_server
 from kernel import Kernel, compute_plan_digest
+
+# The subject here is plan authorization, not CATIA lifecycle: a host CATIA
+# session must not fail these assertions at stage="catia_lock". Test 5 still
+# patches run.check_catia_running inside its own `with` block, which overrides
+# this process-wide default for the duration of that block and restores it on
+# exit — so the TOCTOU defence is still exercised against a forced "running".
+from catia_isolation import assume_catia_not_running
+
+assume_catia_not_running()
 
 total = passed = 0
 

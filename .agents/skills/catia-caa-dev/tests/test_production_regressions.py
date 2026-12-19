@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 SKILL_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL_ROOT / "skills"))
+sys.path.insert(0, str(Path(__file__).parent))
 
 from utils import ensure_utf8_stdio
 ensure_utf8_stdio()
@@ -34,6 +35,12 @@ from parser import parse_mkmk_output
 from repair import RepairLoop, RepairState
 import runtime_view as runtime_view_module
 from utils import Cache, gc_stale_buckets
+
+# The subject here is production safety contracts, not CATIA lifecycle. A host
+# CATIA session must not turn these into stage="catia_lock" failures.
+from catia_isolation import assume_catia_not_running
+
+assume_catia_not_running()
 
 workspace = Path(tempfile.mkdtemp(prefix="cade_production_regressions_"))
 total = passed = 0
@@ -2634,15 +2641,25 @@ try:
     check("DA23: continuation chain syntax valid", "SOURCES = A.cpp \\\r\n\tDiskCmdHelper.cpp \\\r\n\tTail.cpp" in imk_post_da23, repr(imk_post_da23))
 
     # ── DA24: 损坏的 CreateCommands 作用域硬拦截与 ChangeSet 零变更 (Scope Gate) ──
+    # CreateToolbars must be present: the analyzer only classifies a source as a
+    # workbench when it sees both CreateCommands and CreateToolbars. Without it
+    # the test never reaches the scope gate and instead trips "Workbench not
+    # found", which is a different failure than the one under test.
     addin_da24 = (
         addin_base_header +
         'void SampleWorkbenchAddin::CreateCommands() {\n'
         '    // Missing closing brace - broken syntax\n'
         '    new SampleWorkbenchAddinHeader("DiskCmdHdr", "TestMod", "DiskCmd", (void *)NULL);\n'
+        'void SampleWorkbenchAddin::CreateToolbars() {\n'
+        '}\n'
     )
     addin_cpp.write_text(addin_da24, encoding="utf-8")
     (src_dir / "DiskCmd.cpp").write_text("CATStateCommand BuildGraph DiskCmd\n", encoding="utf-8")
     (mod_dir / "LocalInterfaces" / "DiskCmd.h").write_text("// DiskCmd header\n", encoding="utf-8")
+    # These fixtures are written straight to disk, bypassing ChangeSet, so they
+    # do not advance the write epoch. Force a re-analysis so the assertions see
+    # the files they just wrote instead of a cached snapshot.
+    ctx.refresh(force=True)
     caller_cs_da24 = ChangeSet(action="caller_test", description="caller test")
     r_da24_inspect = inspect_delete_command(ctx, "DiskCmd", workbench_name="SampleWorkbench", cs=caller_cs_da24)
     check("DA24: inspect fails on unbalanced CreateCommands", r_da24_inspect.get("status") == "error", str(r_da24_inspect))
@@ -2669,6 +2686,7 @@ try:
         '    SetAccessCommand(pDiskCmdStr, "DiskCmdHdr");\n'
     )
     addin_cpp.write_text(addin_da25_broken_tb, encoding="utf-8")
+    ctx.refresh(force=True)
     r_da25_inspect_tb = inspect_delete_command(ctx, "DiskCmd", workbench_name="SampleWorkbench")
     check("DA25: broken CreateToolbars rejected as error", r_da25_inspect_tb.get("status") == "error", str(r_da25_inspect_tb))
     check("DA25: error mentions CreateToolbars scope", "createtoolbars" in r_da25_inspect_tb.get("error", "").lower(), r_da25_inspect_tb.get("error", ""))
@@ -2687,6 +2705,7 @@ try:
         '}\n'
     )
     addin_cpp.write_text(addin_da25_multi_cc, encoding="utf-8")
+    ctx.refresh(force=True)
     r_da25_inspect_multi = inspect_delete_command(ctx, "DiskCmd", workbench_name="SampleWorkbench")
     check("DA25: multiple CreateCommands rejected as error", r_da25_inspect_multi.get("status") == "error", str(r_da25_inspect_multi))
     check("DA25: error mentions multiple definitions", "multiple" in r_da25_inspect_multi.get("error", "").lower(), r_da25_inspect_multi.get("error", ""))
@@ -2769,7 +2788,9 @@ try:
         '}\n'
     )
     addin_cpp.write_text(addin_rn, encoding="utf-8")
-    ctx.refresh()
+    # Fixture written straight to disk, bypassing ChangeSet: no epoch advance,
+    # so force a re-analysis instead of trusting the TTL-cached snapshot.
+    ctx.refresh(force=True)
 
     # ── RN1: 标准合法命令重命名 Plan 检查 ──
     r_rn1 = inspect_rename_command(ctx, "DiskCmd", "NewDiskCmd", workbench_name="SampleWorkbench")

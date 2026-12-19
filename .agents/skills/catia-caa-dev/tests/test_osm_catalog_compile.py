@@ -33,6 +33,7 @@ from unittest import mock
 
 SKILL_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL_ROOT / "skills"))
+sys.path.insert(0, str(Path(__file__).parent))
 
 import build as build_mod  # noqa: E402
 from build import (  # noqa: E402
@@ -46,6 +47,12 @@ from build import (  # noqa: E402
     sync_runtime_view,
 )
 from env import CAAEnvironment  # noqa: E402
+
+# The subject here is .osm catalog compilation, not CATIA lifecycle. A host
+# CATIA session must not turn these into stage="catia_lock" failures.
+from catia_isolation import assume_catia_not_running  # noqa: E402
+
+assume_catia_not_running()
 
 total = passed = 0
 

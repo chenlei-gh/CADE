@@ -9,6 +9,9 @@
 #include "<DialogClassName>.h"
 
 #include "CATPanelState.h"
+// GetOkTransition()/GetApplyTransition() 返回 CATCustomizableTransition*，
+// CATPanelState.h 只做前向声明；调用 SetAction 需要完整类型，否则报 C2027 未定义类型。
+#include "CATCustomizableTransition.h"
 #include "CATPathElementAgent.h"
 #include "CATApplicationFrame.h"
 #include "CATCommandGlobalUndo.h"

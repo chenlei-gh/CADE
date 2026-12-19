@@ -10,6 +10,9 @@
 #include "CATDlgFrame.h"
 #include "CATDlgLabel.h"
 #include "CATDlgEditor.h"
+// CATGRID_LEFT / CATGRID_RIGHT 等对齐常量由本头文件定义（L16 起）；
+// 不 include 则 SetGridConstraints 调用处报 C2065 未声明的标识符。
+#include "CATDlgGridConstraints.h"
 #include "CATMsgCatalog.h"
 
 //-------------------------------------------------------------------

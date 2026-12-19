@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from changeset import ChangeSet
+import snapshot_invalidation
 
 
 class BackupManager:
@@ -212,6 +213,9 @@ class BackupManager:
                     target_file.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(backup_file, target_file)
                     restored["restored_deleted_files"].append(str(rel_path))
+
+        # Disk changed (files removed / restored): cached snapshots are stale.
+        snapshot_invalidation.bump()
 
         return {
             "status": "success",

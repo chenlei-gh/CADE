@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "skills"))
+sys.path.insert(0, str(Path(__file__).parent))
 
 from maintenance_context import (
     MaintenanceContext,
@@ -21,6 +22,12 @@ from maintenance_context import (
     attach_build_result,
 )
 from kernel import Kernel, KernelMode
+
+# The subject here is build-error association, not CATIA lifecycle. A host CATIA
+# session must not turn these assertions into stage="catia_lock" failures.
+from catia_isolation import assume_catia_not_running
+
+assume_catia_not_running()
 
 
 class TestBuildErrorAssociation(unittest.TestCase):

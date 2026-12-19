@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils import render_template
+import snapshot_invalidation
 
 
 def _text_encoding_for(path: Path) -> str:
@@ -579,6 +580,10 @@ class ChangeSet:
             self._rollback_operations(
                 applied_created, applied_modified, applied_deleted, applied_patched
             )
+            # Disk changed even though the ChangeSet failed — invalidate cached
+            # snapshots so the next action sees the rolled-back state, not a
+            # throttled pre-apply one.
+            snapshot_invalidation.bump()
             result["status"] = "failed"
             result["errors"].append(last_error)
             result["execution"] = {"status": "failed"}
@@ -587,6 +592,12 @@ class ChangeSet:
                 "checks": [],
             }
             return result
+
+        # Disk changed: invalidate cached snapshots in this process. Without this
+        # a following action on the same ActionContext can be served the
+        # pre-apply snapshot by the TTL throttle and report freshly created
+        # entities as missing.
+        snapshot_invalidation.bump()
 
         result["execution"] = {"status": "success"}
         result["verification"] = self._verify_postconditions(
@@ -751,6 +762,9 @@ class ChangeSet:
             except Exception:
                 pass
 
+        # Disk changed (restored/removed files): cached snapshots are stale.
+        snapshot_invalidation.bump()
+
     # ── Rollback ───────────────────────────────────────────────────
 
     def rollback(self) -> Dict[str, Any]:
@@ -797,6 +811,9 @@ class ChangeSet:
 
         if result["errors"]:
             result["status"] = "rollback_partial"
+
+        # Disk changed: invalidate cached snapshots in this process.
+        snapshot_invalidation.bump()
 
         return result
 

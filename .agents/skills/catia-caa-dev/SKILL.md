@@ -1392,6 +1392,7 @@ python tests/test_master.py --quick
 │   ├── meta_model.py                 # Rich Domain Model (8 实体)
 │   ├── analyzer.py                   # 工作区分析器
 │   ├── changeset.py                  # Writer/变更集管理
+│   ├── snapshot_invalidation.py      # 进程级写入 epoch：让本进程自己的写盘立即失效 ActionContext 快照（TTL 不得吞掉自己刚写的模块）
 │   ├── backup.py                     # 回滚系统
 │   ├── env.py                        # 环境管理
 │   ├── parser.py                     # mkmk 输出解析

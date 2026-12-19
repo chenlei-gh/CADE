@@ -17,6 +17,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "skills"))
+sys.path.insert(0, str(Path(__file__).parent))
 
 from build import build_workspace, incremental_build
 from provenance_guard import (
@@ -26,6 +27,13 @@ from provenance_guard import (
     WorkingTreeState,
     compute_file_sha256,
 )
+
+# The subject here is the provenance audit, not CATIA lifecycle. A host CATIA
+# session must not abort these builds at stage="catia_lock" before the audit
+# under test ever runs.
+from catia_isolation import assume_catia_not_running
+
+assume_catia_not_running()
 
 
 class TestBuildProvenanceIntegration(unittest.TestCase):
