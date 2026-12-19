@@ -87,6 +87,8 @@ INTENT_SUBDIR = (".cade", "intent")
 TRAILER_RE = re.compile(r"^(cade-intent(?:-files)?)\s*:\s*(.*)$", re.IGNORECASE)
 
 _PROVENANCE: Optional[tuple] = None
+_SELF_REPO_CONFIG: Optional[object] = None
+_SELF_REPO_CHECKED = False
 
 
 # ─── Authoritative asset classification ──────────────────────────────
@@ -112,6 +114,55 @@ def _provenance():
         except Exception as exc:  # pragma: no cover - only when the skill is broken
             _PROVENANCE = (None, exc)
     return _PROVENANCE
+
+
+def _is_self_repo(workspace: Path) -> bool:
+    """True when ``workspace`` is the repository this gate itself lives in.
+
+    The gate is installed in two very different kinds of repository:
+
+    * a CAA workspace (``.edu`` frameworks + a copy of the skill under
+      ``.agents/``), where ``.agents`` must stay excluded from provenance --
+      it holds CADE's own Python, not CAA sources;
+    * CADE's own development repository, where the *only* controlled assets
+      are the generator templates under ``.agents/skills/catia-caa-dev/
+      templates/``.  Excluding ``.agents`` there makes the gate a no-op for
+      exactly the files it exists to protect.
+
+    The distinguishing test is identity, not a path pattern: does
+    ``<workspace>/.agents/skills/catia-caa-dev`` resolve to this module's own
+    ``SKILL_ROOT``?  A CAA workspace that merely ships a copy of the skill
+    resolves elsewhere, so it keeps the default exclusion.
+    """
+    try:
+        candidate = workspace / ".agents" / "skills" / "catia-caa-dev"
+        return candidate.resolve() == SKILL_ROOT.resolve()
+    except (OSError, ValueError):
+        return False
+
+
+def _config_for(workspace: Path):
+    """Return the asset config to classify ``workspace`` with.
+
+    For CADE's own repository, returns a derived config that does not exclude
+    ``.agents``; everywhere else returns ``DEFAULT_ASSET_CONFIG`` unchanged so
+    CAA provenance auditing is untouched.
+    """
+    global _SELF_REPO_CONFIG, _SELF_REPO_CHECKED
+
+    classifier, base = _provenance()
+    if classifier is None or not _is_self_repo(workspace):
+        return base
+
+    if not _SELF_REPO_CHECKED:
+        from dataclasses import replace
+
+        _SELF_REPO_CONFIG = replace(
+            base,
+            excluded_dir_names=set(base.excluded_dir_names) - {".agents"},
+        )
+        _SELF_REPO_CHECKED = True
+    return _SELF_REPO_CONFIG
 
 
 # ─── Path helpers ────────────────────────────────────────────────────
@@ -346,6 +397,7 @@ def evaluate(
         result["gate"] = "DEGRADED"
         result["reason"] = f"asset classifier unavailable: {config}"
         return result
+    config = _config_for(workspace)
 
     from_index = paths is None
     if from_index:
@@ -448,6 +500,7 @@ def bless(
         classifier, config = _provenance()
         if classifier is None:
             return {"status": "error", "errors": [f"asset classifier unavailable: {config}"]}
+        config = _config_for(workspace)
         files = [
             p for p in staged
             if classifier(Path(p), workspace, config)

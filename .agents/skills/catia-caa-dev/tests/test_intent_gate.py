@@ -620,6 +620,107 @@ def main():
     finally:
         repo.cleanup()
 
+    # ── 25. CADE's own repository gates its generator templates ────
+    # The gate lives in .agents/skills/catia-caa-dev, and CADE's development
+    # repository keeps its *only* controlled assets (the generator templates)
+    # under that same .agents tree.  With the default ".agents is excluded"
+    # rule the gate was a no-op for exactly the files it exists to protect.
+    print("\n[25] Self-repo — CADE's own templates are gated, its Python is not")
+    try:
+        import provenance_guard as pg
+        from check_intent import _config_for, _is_self_repo, _provenance
+
+        # SKILL_ROOT is <repo>/.agents/skills/catia-caa-dev; the workspace that
+        # owns it is three levels up.
+        self_ws = SKILL_ROOT.parent.parent.parent
+
+        check("the gate recognises its own repository", _is_self_repo(self_ws))
+        check(
+            "a foreign workspace is not treated as the self repo",
+            not _is_self_repo(Path(tempfile.gettempdir())),
+        )
+        check(
+            "self-repo config drops the .agents exclusion",
+            ".agents" not in _config_for(self_ws).excluded_dir_names,
+            str(_config_for(self_ws).excluded_dir_names),
+        )
+        check(
+            "every other exclusion is preserved",
+            set(_config_for(self_ws).excluded_dir_names)
+            == set(pg.DEFAULT_ASSET_CONFIG.excluded_dir_names) - {".agents"},
+            str(_config_for(self_ws).excluded_dir_names),
+        )
+        check(
+            "_provenance() still exposes DEFAULT_ASSET_CONFIG (parity test 17)",
+            _provenance()[1] is pg.DEFAULT_ASSET_CONFIG,
+        )
+
+        template = SKILL_ROOT / "templates" / "command" / "CommandClass.cpp"
+        if template.exists():
+            code, payload, _ = run_gate(
+                "--workspace", str(self_ws),
+                "--files", str(template.relative_to(self_ws).as_posix()),
+                expect=1,
+            )
+            check(
+                "an undeclared template edit is blocked",
+                payload and payload["gate"] == "BLOCK",
+                str(payload),
+            )
+            check(
+                "the template is named as controlled",
+                payload
+                and payload["controlled"]
+                == [template.relative_to(self_ws).as_posix()],
+                str(payload and payload["controlled"]),
+            )
+
+        python_file = SKILL_ROOT / "skills" / "actions.py"
+        if python_file.exists():
+            code, payload, _ = run_gate(
+                "--workspace", str(self_ws),
+                "--files", str(python_file.relative_to(self_ws).as_posix()),
+                expect=0,
+            )
+            check(
+                "CADE's own Python stays out of scope",
+                payload and payload["controlled"] == [],
+                str(payload),
+            )
+    except Exception as exc:  # pragma: no cover
+        check("self-repo harness runs", False, repr(exc))
+
+    # ── 26. A CAA workspace shipping the skill keeps .agents excluded ─
+    print("\n[26] No regression — a workspace with its own skill copy is unaffected")
+    repo = TempRepo()
+    try:
+        # A copy of the skill inside a CAA workspace is a *different* tree, so
+        # identity fails and the default exclusion must still apply.
+        copy = repo.root / ".agents" / "skills" / "catia-caa-dev" / "templates" / "command"
+        copy.mkdir(parents=True, exist_ok=True)
+        (copy / "CommandClass.cpp").write_text("void Run() {}\n", encoding="utf-8")
+        repo.stage(".agents/skills/catia-caa-dev/templates/command/CommandClass.cpp")
+        code, payload, _ = run_gate("--workspace", str(repo.root), expect=0)
+        check("verdict PASS", payload and payload["gate"] == "PASS", str(payload))
+        check(
+            "the copied skill's template is not gated",
+            payload and payload["controlled"] == [],
+            str(payload and payload["controlled"]),
+        )
+
+        # ... while the same repo's real CAA sources are still gated.
+        repo.write("CAAFoo.edu/CAAFoo.m/src/FooCmd.cpp", "void Run() { int x = 40; }\n")
+        repo.stage("CAAFoo.edu/CAAFoo.m/src/FooCmd.cpp")
+        code, payload, _ = run_gate("--workspace", str(repo.root), expect=1)
+        check("real CAA sources are still blocked", payload and payload["gate"] == "BLOCK", str(payload))
+        check(
+            "only the CAA source is named",
+            payload and payload["undeclared"] == ["CAAFoo.edu/CAAFoo.m/src/FooCmd.cpp"],
+            str(payload and payload["undeclared"]),
+        )
+    finally:
+        repo.cleanup()
+
     # ── Summary ────────────────────────────────────────────────────
     print("\n" + "=" * 70)
     total = PASSED + FAILED

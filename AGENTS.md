@@ -87,6 +87,18 @@
   - 内部故障一律 fail-open（缺分类器、非 git 目录、索引不可读、提交信息文件读不到
     → `DEGRADED` 放行）。理由：闸门因自身故障锁死仓库，比没有闸门更糟。
   - 合并提交放行（`WARN`）：被合并的提交已各自过闸。
+- **自仓库例外（2026-12-19 修复）：** `provenance_guard` 默认排除 `.agents`
+  （CAA 工作区里那是 CADE 自己的 Python，不是 CAA 源码，必须排除，否则会把 skill
+  模板误判成 `UNTRACKED_EXTERNAL`）。但 CADE 开发仓库**唯一的**受控资产
+  ——生成器模板 `templates/**`（实测 61 个：22 `.cpp` / 22 `.h` / 9 `.CATNls` /
+  4 `.CATRsc` / 2 `.dico` / 2 `Imakefile.mk`）——恰好就在 `.agents` 下，
+  导致闸门对本仓库模板**长期静默失效**（`gate: PASS / "no controlled assets staged"`）。
+  已修复：闸门用**身份判据**（`<workspace>/.agents/skills/catia-caa-dev` 是否
+  resolve 到闸门自身的 `SKILL_ROOT`）识别自仓库，仅在自仓库用一份去掉 `.agents`
+  排除的派生 config，其余仓库（含 `FSWorkspaces` 这类自带 skill 副本的 CAA 工作区）
+  一律保持 `DEFAULT_ASSET_CONFIG` 不变。**不要**为了省事直接删
+  `DEFAULT_ASSET_CONFIG.excluded_dir_names` 里的 `.agents`——那会污染所有
+  CAA 工作区的 provenance 审计。回归测试：`test_intent_gate.py` [25]/[26]（92/92）。
 - 本规范约束的是 **Agent 行为**；用户本人或非 Zed 工具直接编辑文件时不受其约束。
 
 ## 5. 待补（暂缓项）
