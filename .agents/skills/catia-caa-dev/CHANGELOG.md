@@ -10,6 +10,15 @@
 
 ## [未发布]
 
+### 🐛 修复：测试不再不断生产死桶 (2026-12-19)
+
+- **根因**：`Logger` / `Cache` 按 `md5(workspace_root)[:8]` 建桶，桶只增不减；`gc_stale_buckets()` 仅靠 30 天 TTL 回收，兜不住「测试刚建的临时工作区桶」。每次跑测试都新增一批死桶，导致每次镜像前都得手工清一遍。
+- **修复**：桶现在自带 `.workspace_root` 标记，记录已解析的 workspace root；`gc_stale_buckets()` 一旦判定该 root **可证明已消失**（路径不存在且卷锚点存在）就立即回收，不再等 TTL。
+- **行为边界（只增不减）**：原 TTL 规则**原样保留**，其余桶（含无标记的旧桶）行为完全不变，因此任何桶都不会比修复前活得更久。
+- **防误删**：标记须能哈希回桶名自身才被采信（防伪造）；记录的卷锚点不存在（未挂载盘）一律判 `unknown` 回退 TTL；标记缺失 / 不可读 / 内容为空同样回退 TTL。
+- **自愈**：`Logger.write()` / `Cache.save()` 在写入前检查桶是否被并发 GC 回收，缺失则重建并重新打标记，避免 GC 变激进后引入新的构建失败。
+- 回归测试：`test_production_regressions.py` 新增 8 条断言（含 3 条负向对照：伪造标记、存活工作区、无标记旧桶），1022/1022 通过。
+
 ### 📝 知识沉淀：手工合成 BRep 的 featurize 否定结论 (2026-12-11)
 
 - 新增 `knowledge/mecmod/brep_featurize_from_cells.md` — 来源: B28 实机四轮对照实验 + CAADoc（`CAAMmrRetrieveCornerAndVectorsFromPad` / `CAAMmrTestBRep` / `CAAV5V6MmrTestBRep`）

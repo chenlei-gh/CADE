@@ -716,6 +716,98 @@ try:
 finally:
     shutil.rmtree(gc_root, ignore_errors=True)
 
+# ── gc_stale_buckets: self-describing buckets reclaim a deleted workspace ──
+# A test run buckets a temp workspace and deletes it; a TTL-only rule kept that
+# bucket for 30 days, so every mirror shipped the residue. Buckets now record
+# their workspace root, and a provably-gone root is reclaimed immediately.
+gc_root2 = Path(tempfile.mkdtemp(prefix="cade_gc_marker_"))
+try:
+    def _bucket_for(ws: Path) -> Path:
+        return gc_root2 / hashlib.md5(str(ws.resolve()).encode()).hexdigest()[:8]
+
+    def _make_bucket(ws: Path, recorded: Path = None) -> Path:
+        bucket = _bucket_for(ws)
+        bucket.mkdir()
+        (bucket / "build.log").write_text("run", encoding="utf-8")
+        if recorded is not None:
+            (bucket / ".workspace_root").write_text(str(recorded.resolve()), encoding="utf-8")
+        return bucket
+
+    live_ws = gc_root2 / "live_ws"
+    live_ws.mkdir()
+    dead_ws = gc_root2 / "dead_ws"
+    dead_ws.mkdir()
+    live_bucket = _make_bucket(live_ws, live_ws)
+    dead_bucket = _make_bucket(dead_ws, dead_ws)
+    shutil.rmtree(dead_ws)  # the temp workspace a finished test run leaves behind
+
+    removed_dead = gc_stale_buckets(gc_root2)
+    check("gc reclaims bucket whose workspace is gone",
+          removed_dead == 1 and not dead_bucket.exists())
+    check("gc keeps fresh bucket whose workspace exists", live_bucket.exists())
+
+    # Negative control: a marker that does not hash back to its own bucket name
+    # is not trusted. The record here points at a root that really is gone, so
+    # without the integrity check this bucket would be deleted immediately.
+    forged_ws = gc_root2 / "forged_ws"
+    forged_ws.mkdir()
+    gone_other = gc_root2 / "gone_other"
+    gone_other.mkdir()
+    forged_bucket = _make_bucket(forged_ws, gone_other)
+    shutil.rmtree(forged_ws)
+    shutil.rmtree(gone_other)
+    (gc_root2 / ".gc_marker").unlink(missing_ok=True)
+    gc_stale_buckets(gc_root2)
+    check("gc distrusts a marker that does not match its bucket name",
+          forged_bucket.exists())
+
+    # A legacy bucket with no marker is governed by TTL alone (pre-existing rule).
+    legacy = gc_root2 / "0badc0de"
+    legacy.mkdir()
+    (legacy / "build.log").write_text("legacy", encoding="utf-8")
+    (gc_root2 / ".gc_marker").unlink(missing_ok=True)
+    gc_stale_buckets(gc_root2)
+    check("gc keeps fresh markerless bucket", legacy.exists())
+
+    # The pre-existing TTL rule is unchanged: the marker only ever adds
+    # reclamation, so an idle bucket is still reclaimed even when its workspace
+    # lives.
+    idle_live_ws = gc_root2 / "idle_live_ws"
+    idle_live_ws.mkdir()
+    idle_live_bucket = _make_bucket(idle_live_ws, idle_live_ws)
+    past = (datetime.now() - timedelta(days=45)).timestamp()
+    for f in idle_live_bucket.rglob("*"):
+        os.utime(f, (past, past))
+    os.utime(idle_live_bucket, (past, past))
+    (gc_root2 / ".gc_marker").unlink(missing_ok=True)
+    gc_stale_buckets(gc_root2)
+    check("gc still applies the TTL rule to an idle bucket with a live workspace",
+          not idle_live_bucket.exists())
+finally:
+    shutil.rmtree(gc_root2, ignore_errors=True)
+
+# ── Logger/Cache label their own bucket with the workspace root ──────────
+label_ws = Path(tempfile.mkdtemp(prefix="cade_bucket_label_"))
+label_skill = Path(tempfile.mkdtemp(prefix="cade_bucket_skill_"))
+try:
+    import utils as utils_module
+    with patch.object(utils_module, "__file__", str(label_skill / "skills" / "utils.py")):
+        label_logger = utils_module.Logger("build.log", workspace_root=label_ws)
+        label_cache = utils_module.Cache("build.json", workspace_root=label_ws)
+    for obj, attr, kind in ((label_logger, "log_path", "logs"), (label_cache, "cache_path", "cache")):
+        bucket_dir = getattr(obj, attr).parent
+        marker = bucket_dir / ".workspace_root"
+        check(f"{kind} bucket records its workspace root",
+              marker.is_file()
+              and marker.read_text(encoding="utf-8").strip() == str(label_ws.resolve()),
+              f"bucket={bucket_dir}")
+    check("bucket name is the workspace hash",
+          label_logger.log_path.parent.name == label_cache.cache_path.parent.name
+          == hashlib.md5(str(label_ws.resolve()).encode()).hexdigest()[:8])
+finally:
+    shutil.rmtree(label_ws, ignore_errors=True)
+    shutil.rmtree(label_skill, ignore_errors=True)
+
 # ── module / .edu path resolution: Runtime View + validate ─────────
 path_ws = Path(tempfile.mkdtemp(prefix="cade_path_resolve_"))
 try:

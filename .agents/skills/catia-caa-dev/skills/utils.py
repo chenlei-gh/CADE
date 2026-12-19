@@ -18,33 +18,107 @@ from typing import Any, Dict, Optional
 # Workspace-scoped Logger/Cache buckets (logs/<hash>/, cache/<hash>/) are
 # append-only: every test run or new workspace creates a bucket that is never
 # reclaimed, so they accumulate forever (662 stale buckets were pruned by hand
-# on 2026-07-31). gc_stale_buckets() reclaims any bucket whose newest file is
-# older than _BUCKET_TTL_DAYS. Dead workspaces age out automatically; active
-# ones stay fresh because every build touches their bucket.
+# on 2026-07-31). Test runs build a temp workspace, bucket it, then delete the
+# workspace — those buckets are garbage the moment the run ends, yet a pure
+# TTL rule keeps them for _BUCKET_TTL_DAYS, so every mirror shipped the
+# residue. Each bucket therefore records the workspace root it belongs to in
+# _BUCKET_MARKER, and gc_stale_buckets() deletes a bucket as soon as that root
+# is provably gone. Every other bucket keeps the original rule (idle for more
+# than _BUCKET_TTL_DAYS), so the marker only ever adds reclamation.
 _BUCKET_NAME = re.compile(r"^[0-9a-f]{8}$")
 _BUCKET_TTL_DAYS = 30
-_GC_INTERVAL_SEC = 86400  # scan at most once per day per bucket root
+_GC_INTERVAL_SEC = 86400  # idle scan at most once per day per bucket root
+_BUCKET_MARKER = ".workspace_root"  # resolved root a bucket belongs to
+_GC_MARKER = ".gc_marker"
+
+
+def _bucket_hash(workspace_root: Path) -> str:
+    """Name of the bucket owning workspace_root (must stay byte-stable)."""
+    return hashlib.md5(str(Path(workspace_root).resolve()).encode()).hexdigest()[:8]
+
+
+def _write_bucket_marker(bucket: Path, workspace_root: Path) -> None:
+    """Record the resolved workspace root inside its bucket (best-effort).
+
+    This is what lets gc_stale_buckets() tell a bucket whose workspace was
+    deleted from one that is merely idle. Never raises: a missing marker only
+    degrades reclamation back to the TTL rule.
+    """
+    try:
+        recorded = str(Path(workspace_root).resolve())
+        marker = bucket / _BUCKET_MARKER
+        if marker.is_file():
+            if marker.read_text(encoding="utf-8", errors="replace").strip() == recorded:
+                return
+        marker.write_text(recorded, encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _bucket_workspace_state(bucket: Path) -> str:
+    """Classify a bucket's workspace as "alive", "gone" or "unknown".
+
+    "unknown" covers every case that must not be acted on: no marker (legacy
+    bucket), unreadable marker, a marker that does not hash back to this
+    bucket's own name, or a recorded path whose volume anchor is missing — an
+    unmounted drive is not a deleted workspace.
+    """
+    try:
+        marker = bucket / _BUCKET_MARKER
+        if not marker.is_file():
+            return "unknown"
+        recorded = marker.read_text(encoding="utf-8", errors="replace").strip()
+        if not recorded:
+            return "unknown"
+        # Integrity: the recorded root must be the one this bucket was named
+        # for, otherwise the marker cannot be trusted to describe this bucket.
+        if hashlib.md5(recorded.encode()).hexdigest()[:8] != bucket.name:
+            return "unknown"
+        root = Path(recorded)
+        if root.exists():
+            return "alive"
+        anchor = Path(root.anchor)
+        if not root.anchor or not anchor.exists():
+            return "unknown"
+        return "gone"
+    except Exception:
+        return "unknown"
 
 
 def gc_stale_buckets(bucket_root: Path) -> int:
-    """Delete workspace buckets under bucket_root idle for > _BUCKET_TTL_DAYS.
+    """Delete workspace buckets under bucket_root that are provably garbage.
+
+    A bucket is deleted when its recorded workspace root no longer exists, or
+    — for every other bucket, marker or not — when it has been idle for more
+    than _BUCKET_TTL_DAYS. The second rule is the pre-existing behaviour and is
+    left exactly as it was, so a bucket is never kept longer than before.
 
     Only 8-hex-char directories are candidates; regular files at the root
-    (indexes, telemetry) are never touched. Throttled to one scan per day via
-    a marker file. Best-effort: any failure returns 0 and never raises — GC
-    must not break a build.
+    (indexes, telemetry) are never touched. The idle scan is throttled to one
+    pass per day via a marker file; the dead-workspace check costs one small
+    read per bucket, so it runs on every call — that is what lets a test run's
+    buckets disappear before the next mirror. Best-effort: any failure returns
+    0 and never raises — GC must not break a build.
     """
     try:
-        marker = bucket_root / ".gc_marker"
+        marker = bucket_root / _GC_MARKER
         now = time.time()
-        if marker.exists() and now - marker.stat().st_mtime < _GC_INTERVAL_SEC:
-            return 0
-        marker.touch()
+        idle_scan = not (
+            marker.exists() and now - marker.stat().st_mtime < _GC_INTERVAL_SEC
+        )
+        if idle_scan:
+            marker.touch()
 
         cutoff = now - _BUCKET_TTL_DAYS * 86400
         removed = 0
         for bucket in bucket_root.iterdir():
             if not bucket.is_dir() or not _BUCKET_NAME.match(bucket.name):
+                continue
+            if _bucket_workspace_state(bucket) == "gone":
+                shutil.rmtree(bucket, ignore_errors=True)
+                removed += 1
+                continue
+            if not idle_scan:
                 continue
             newest = max(
                 (f.stat().st_mtime for f in bucket.rglob("*") if f.is_file()),
@@ -89,14 +163,37 @@ class Logger:
             workspace_root: If provided, isolates logs per workspace
         """
         self.skill_root = Path(__file__).parent.parent
+        self._workspace_root = workspace_root
         if workspace_root:
-            ws_hash = hashlib.md5(str(workspace_root.resolve()).encode()).hexdigest()[:8]
-            self.log_path = self.skill_root / "logs" / ws_hash / log_file
-            gc_stale_buckets(self.skill_root / "logs")
+            logs_root = self.skill_root / "logs"
+            # Reclaim first, then (re)create and label our own bucket: a bucket
+            # holding a stale marker for a now-deleted workspace must be
+            # removed before this run takes ownership of the same name.
+            gc_stale_buckets(logs_root)
+            bucket = logs_root / _bucket_hash(workspace_root)
+            self.log_path = bucket / log_file
+            bucket.mkdir(parents=True, exist_ok=True)
+            _write_bucket_marker(bucket, workspace_root)
         else:
             self.log_path = self.skill_root / "logs" / log_file
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock_file = str(self.log_path) + ".lock"
+
+    def _ensure_bucket(self) -> None:
+        """Recreate the bucket if GC reclaimed it after this object was built.
+
+        gc_stale_buckets() now deletes a bucket as soon as its workspace is
+        gone, so a Logger can outlive its workspace (test runs delete their
+        temp workspace while still holding one). Never raises.
+        """
+        try:
+            parent = self.log_path.parent
+            if not parent.is_dir():
+                parent.mkdir(parents=True, exist_ok=True)
+                if self._workspace_root is not None:
+                    _write_bucket_marker(parent, self._workspace_root)
+        except Exception:
+            pass
 
     def _acquire_lock(self) -> bool:
         """Simple file-based lock to prevent concurrent writes (P2-007 fix)."""
@@ -118,6 +215,8 @@ class Logger:
         """Write log entry with file locking (P2-007 fix)"""
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         log_entry = f"[{timestamp}] [{level}] {message}\n"
+
+        self._ensure_bucket()
 
         # Retry with lock
         waited = 0
@@ -152,14 +251,37 @@ class Cache:
             workspace_root: If provided, isolates cache per workspace
         """
         self.skill_root = Path(__file__).parent.parent
+        self._workspace_root = workspace_root
         if workspace_root:
-            ws_hash = hashlib.md5(str(workspace_root.resolve()).encode()).hexdigest()[:8]
-            self.cache_path = self.skill_root / "cache" / ws_hash / cache_file
-            gc_stale_buckets(self.skill_root / "cache")
+            cache_root = self.skill_root / "cache"
+            # Reclaim first, then (re)create and label our own bucket: a bucket
+            # holding a stale marker for a now-deleted workspace must be
+            # removed before this run takes ownership of the same name.
+            gc_stale_buckets(cache_root)
+            bucket = cache_root / _bucket_hash(workspace_root)
+            self.cache_path = bucket / cache_file
+            bucket.mkdir(parents=True, exist_ok=True)
+            _write_bucket_marker(bucket, workspace_root)
         else:
             self.cache_path = self.skill_root / "cache" / cache_file
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock_file = str(self.cache_path) + ".lock"
+
+    def _ensure_bucket(self) -> None:
+        """Recreate the bucket if GC reclaimed it after this object was built.
+
+        gc_stale_buckets() now deletes a bucket as soon as its workspace is
+        gone, so a Cache can outlive its workspace (test runs delete their
+        temp workspace while still holding one). Never raises.
+        """
+        try:
+            parent = self.cache_path.parent
+            if not parent.is_dir():
+                parent.mkdir(parents=True, exist_ok=True)
+                if self._workspace_root is not None:
+                    _write_bucket_marker(parent, self._workspace_root)
+        except Exception:
+            pass
 
     def _acquire_lock(self) -> bool:
         """File lock for cache writes (P2-007 fix)."""
@@ -178,6 +300,7 @@ class Cache:
 
     def save(self, data: Dict[str, Any]):
         """Save data to cache with atomic write (P2-007 fix)"""
+        self._ensure_bucket()
         # Write to temp file, then rename (atomic on same filesystem)
         tmp = self.cache_path.with_suffix(self.cache_path.suffix + ".tmp")
         try:
