@@ -24,7 +24,6 @@ sys.path.insert(0, str(SKILL_ROOT / "skills"))
 from runtime_view import (
     check_runtime_view_l0,
     check_runtime_view_l1,
-    check_runtime_view,
 )
 from run import (
     identify_target_cnext,

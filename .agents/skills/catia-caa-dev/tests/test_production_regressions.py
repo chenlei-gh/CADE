@@ -1766,7 +1766,7 @@ finally:
 # RB16 (语句残缺 / 缺失方法拦截): Incomplete C++ statement or missing CreateToolbars() rejected as hard error
 rb_ws = Path(tempfile.mkdtemp(prefix="cade_rb_test_"))
 try:
-    from actions import attach_command_to_toolbar, inspect_toolbar_mount
+    from actions import attach_command_to_toolbar, inspect_toolbar_mount  # noqa: F401
 
     fw_dir = rb_ws / "TestFW.edu"
     (fw_dir / "IdentityCard").mkdir(parents=True)

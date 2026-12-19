@@ -25,10 +25,9 @@ Rules:
 """
 
 import json
-import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 # Ensure skills/ directory is in sys.path for robust standalone invocation
 _SKILL_DIR = Path(__file__).resolve().parent

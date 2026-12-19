@@ -10,8 +10,7 @@ Rules:
   ONLY trim:  build logs, stack traces, empty fields, metadata noise
 """
 
-import json
-from typing import Any, Dict, List
+from typing import Any
 
 
 # ═══ Core ═══════════════════════════════════════════════════════

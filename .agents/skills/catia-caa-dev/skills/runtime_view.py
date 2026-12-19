@@ -7,13 +7,10 @@ Output: JSON with runtime view status
 """
 
 import argparse
-import subprocess
-import sys
-from datetime import datetime
 from pathlib import Path
 
 from env import CAAEnvironment
-from utils import Cache, Logger, format_duration, output_json
+from utils import Logger, output_json
 
 
 # Authority delegation: build.py is the single historical authority for runtime view generation.

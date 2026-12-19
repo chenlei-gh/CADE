@@ -3,7 +3,6 @@ Unit tests for Maintenance Context Manager (P3-A.1)
 Covers resilience, association logic, L0 error normalization, and recovery.
 """
 
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -13,9 +12,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "skills"))
 
 from maintenance_context import (
     MaintenanceContext,
-    StructuredError,
-    BuildRecord,
-    RuntimeFeedback,
     generate_task_id,
     get_context_path,
     load_context,

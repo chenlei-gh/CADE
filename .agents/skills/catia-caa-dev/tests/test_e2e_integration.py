@@ -16,7 +16,7 @@ SKILL = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL / "skills"))
 
 from kernel import Kernel, KernelMode
-from requirements import RequirementsClarifier, RequirementsDecomposer, ClarificationResult
+from requirements import RequirementsClarifier, RequirementsDecomposer
 
 total = passed = 0
 def ck(label, ok, detail=""):

@@ -7,7 +7,6 @@ and does not compile. Passing tests here are not CATIA runtime evidence.
 """
 
 from pathlib import Path
-import json
 import re
 import sys
 import tempfile

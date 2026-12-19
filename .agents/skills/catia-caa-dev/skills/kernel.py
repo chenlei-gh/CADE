@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 # Kernel execution telemetry — append-only JSONL, same shape as build_gate's
 # log so monthly stats can answer "where does the agent fail/rework most?"
@@ -2693,7 +2693,7 @@ class Kernel:
 
         try:
             from actions import (
-                ActionContext,
+                ActionContext,  # noqa: F401
                 create_dialog,
                 create_framework,
                 create_interface,
@@ -2925,7 +2925,6 @@ class Kernel:
           6. File preconditions (e.g. macro script drift)
         Dispatches to internal handlers directly, completely ignoring command_preview.
         """
-        import re
         from pathlib import Path
 
         if not isinstance(plan, dict):
@@ -4053,7 +4052,6 @@ class Kernel:
 
     def _handle_build_run(self, request: str, preview: bool = False) -> Optional[dict]:
         """Route build, run, setup, version, doc, and prerequisite operations. Returns None if no match."""
-        from typing import Optional
         import re
         self._state = KernelState.GENERATING
         request_lower = request.lower()
@@ -4174,7 +4172,7 @@ class Kernel:
             if any(kw in request_lower for kw in ("icon", "图标", "logo")) and any(
                 kw in request_lower for kw in ("generate", "create", "make", "deploy", "build", "生成", "制作", "创建", "部署", "换", "替换", "更新", "高清", "高清化")
             ):
-                from icon_studio import UniversalIconStudio, generate_icon, deploy_icon
+                from icon_studio import UniversalIconStudio, generate_icon, deploy_icon  # noqa: F401
                 name_match = re.search(r'(?:给|为|把|对)?\s*([A-Za-z][A-Za-z0-9_]*)\s*(?:命令|工具|模块|特征)?\s*(?:生成|制作|创建|部署|换|替换|更新|的高清)?\s*(?:图标|icon|logo)', request)
                 if not name_match:
                     name_match = re.search(r'(?:生成|制作|创建|部署|换|替换|更新)\s*(?:一个)?\s*(?:叫|名为)?\s*([A-Za-z][A-Za-z0-9_]*)\s*(?:的)?\s*(?:图标|icon|logo)', request)

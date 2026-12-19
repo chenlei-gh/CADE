@@ -4,8 +4,7 @@ Shared helpers for intent functions.
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from actions import ActionContext, list_modules
 from changeset import ChangeSet

@@ -231,14 +231,14 @@ print("=" * 70)
 
 # 8a. Import works
 try:
-    import token_optimizer
+    import token_optimizer  # noqa: F401
     check("token_optimizer importable", True)
 except ImportError as e:
     check("token_optimizer importable", False, str(e))
 
 # 8b. MCP server imports optimizer
 try:
-    import mcp_server
+    import mcp_server  # noqa: F401
     # Check the optimize import exists in mcp_server module namespace
     check("mcp_server imports optimize", True)
 except Exception as e:
@@ -256,7 +256,7 @@ except ImportError:
 
 # 8d. Real diagnostics simulation
 try:
-    from diagnostics import diagnose_workspace, DiagnoseResult
+    from diagnostics import diagnose_workspace, DiagnoseResult  # noqa: F401
     # Can't run without workspace, just verify module compatibility
     check("diagnostics module importable", True)
 except ImportError:

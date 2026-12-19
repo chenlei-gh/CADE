@@ -180,7 +180,7 @@ ck(
 
 print("\n[6] Rich Domain Model integrity")
 
-from meta_model import Command, Dialog, Framework, Interface, Module, Workbench
+from meta_model import Command, Framework, Module
 
 # Framework knows its structure
 fw = Framework(name="Test.edu", path=Path("/test"))
@@ -230,26 +230,26 @@ except ImportError:
     ck("7.1 kernel module exists", False, "not importable")
 
 try:
-    from requirements import RequirementsClarifier
+    from requirements import RequirementsClarifier  # noqa: F401
     ck("7.6 RequirementsClarifier exists", True)
 except ImportError:
     ck("7.6 RequirementsClarifier exists", False)
 
 try:
-    from repair import RepairLoop, RepairState
+    from repair import RepairLoop, RepairState  # noqa: F401
     ck("7.7 RepairLoop exists", True)
     ck("7.8 MAX_RETRIES is 3", RepairLoop.MAX_RETRIES == 3)
 except ImportError:
     ck("7.7 RepairLoop exists", False)
 
 try:
-    from verifier import BuildVerifier
+    from verifier import BuildVerifier  # noqa: F401
     ck("7.9 BuildVerifier exists", True)
 except ImportError:
     ck("7.9 BuildVerifier exists", False)
 
 try:
-    from actions import ActionContext
+    from actions import ActionContext  # noqa: F401
     ck("7.10 ActionContext exists", True)
 except ImportError:
     ck("7.10 ActionContext exists", False)

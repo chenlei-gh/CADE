@@ -8,7 +8,6 @@ consistency across the entire project. Catches drift early.
 Run: python test_cross_reference.py
 """
 
-import ast
 import re
 import sys
 from pathlib import Path

@@ -11,13 +11,9 @@ sys.path.insert(0, str(SKILL / "skills"))
 
 from meta_model import (
     Command,
-    Component,
-    DependencyGraph,
     Framework,
     Interface,
     Module,
-    RelationType,
-    Workbench,
     WorkspaceSnapshot,
 )
 from changeset import ChangeSet

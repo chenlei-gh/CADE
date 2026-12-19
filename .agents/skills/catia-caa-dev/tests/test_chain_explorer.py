@@ -10,7 +10,6 @@ Run:
     python tests/test_chain_explorer.py
 """
 
-import os
 import sys
 from pathlib import Path
 
@@ -18,7 +17,7 @@ SKILL_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_ROOT / "skills"))
 
 from retrieval import get_retrieval
-from chain_explorer import ChainExplorer, ChainStep
+from chain_explorer import ChainStep
 from kernel import Kernel, KernelMode
 
 total = passed = 0

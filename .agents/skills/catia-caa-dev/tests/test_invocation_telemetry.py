@@ -8,7 +8,6 @@ Validates that build, gate, and runtime invocations accurately record:
 - operation ("build" | "build_gate" | "start_runtime" | "stop_runtime")
 """
 
-import os
 import sys
 import json
 import tempfile
@@ -20,7 +19,7 @@ SKILL_ROOT = Path(__file__).resolve().parent.parent / "skills"
 sys.path.insert(0, str(SKILL_ROOT))
 
 from build_gate import run_gate
-from build import build_workspace, incremental_build, full_build, clean_build
+from build import build_workspace
 from run import start_catia_runtime, stop_catia
 from repair import RepairLoop
 from kernel import Kernel, KernelMode

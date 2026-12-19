@@ -8,7 +8,6 @@ Usage:
     python test_catia_detection.py [--verbose]
 """
 
-import json
 import sys
 from pathlib import Path
 
@@ -18,7 +17,6 @@ sys.path.insert(0, str(SKILL_ROOT / "tools"))
 
 from catia_detector import CATIADetector, CATIAInstallation, detect_catia_installations
 from setup_environment import (
-    detect_catia_installations_interactive,
     detect_catia_root,
     get_workspace_config,
     setup_workspace_environment,
@@ -189,7 +187,6 @@ def test_installation_class():
 def test_workspace_setup():
     """Test workspace setup (dry run)"""
     # Create temporary test workspace
-    import shutil
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmpdir:

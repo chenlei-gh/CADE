@@ -13,7 +13,6 @@ Test Coverage:
   7. All file operations
 """
 
-import json
 import shutil
 import sys
 import tempfile

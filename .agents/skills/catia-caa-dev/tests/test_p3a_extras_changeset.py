@@ -11,7 +11,6 @@ Verifies:
   5. develop(preview=False) applies atomically with extras via ChangeSet.apply.
 """
 
-import os
 import sys
 import shutil
 import tempfile
@@ -22,7 +21,7 @@ from pathlib import Path
 SKILLS_DIR = Path(__file__).resolve().parent.parent / "skills"
 sys.path.insert(0, str(SKILLS_DIR))
 
-from kernel import Kernel, KernelMode
+from kernel import Kernel
 from changeset import ChangeSet
 from actions import ActionContext, create_module
 

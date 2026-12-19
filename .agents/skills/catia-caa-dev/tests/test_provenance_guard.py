@@ -14,7 +14,6 @@ import unittest
 sys.path.insert(0, str(Path(__file__).parent.parent / "skills"))
 
 from provenance_guard import (
-    AssetCategoryConfig,
     ExpectedChange,
     ProvenanceAuditState,
     ProvenanceResult,

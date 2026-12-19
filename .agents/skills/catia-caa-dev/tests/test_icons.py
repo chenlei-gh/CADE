@@ -19,13 +19,12 @@ SKILL_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL_ROOT / "skills"))
 
 from icon_provider import (
-    OBJECT_VOCAB, VERB_MAP, COMPOUND_MAP, BADGE_GLYPHS, ICON_HASH,
+    VERB_MAP, BADGE_GLYPHS, ICON_HASH,
     DEFAULT_OFFICIAL_STEM,
     get_icon, resolve_icon, resolve_icon_ex,
     analyze_command, normalize_command_name,
     official_candidate_stem, resolve_official_icon, _official_icons_dir,
-    _render_badge_plate, _render_placeholder, _compose_official,
-    copy_icons_to_runtime, CACHE_DIR,
+    _render_badge_plate, _render_placeholder, copy_icons_to_runtime, CACHE_DIR,
     _GENERATED_ICONS_DIR, _GENERATED_BASE_MAP,
     resolve_generated_stem, resolve_generated_icon,
 )
@@ -834,7 +833,7 @@ try:
 
     # 4. Micro-icon design contract (22/32 rendered on their own pixel grid)
     from icon_studio import (
-        MAX_FG_COLORS, MIN_SHARP_RATIO, MAX_ISOLATED_RATIO,
+        MAX_FG_COLORS, MIN_SHARP_RATIO, MAX_ISOLATED_RATIO,  # noqa: F401
         PIXEL_INK_WIDTH, _PixelGrid, _quantize_to_catia_bmp, CATIA_INK,
     )
 

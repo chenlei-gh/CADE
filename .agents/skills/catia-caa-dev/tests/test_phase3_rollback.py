@@ -42,8 +42,8 @@ print("-" * 80)
 
 try:
     from backup import BackupManager
-    from backup import list_rollback_points as list_rb
-    from backup import rollback_operation as rb_op
+    from backup import list_rollback_points as list_rb  # noqa: F401
+    from backup import rollback_operation as rb_op  # noqa: F401
 
     print("[OK] BackupManager imported successfully")
 except ImportError as e:

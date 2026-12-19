@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Focused test suite for CATIA CAA Workshop Application (Start Menu Application)."""
 
-import os
 import shutil
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 SKILL_ROOT = Path(__file__).parent.parent
@@ -14,7 +12,7 @@ sys.path.insert(0, str(SKILL_ROOT / "skills"))
 from utils import ensure_utf8_stdio
 ensure_utf8_stdio()
 
-from actions import ActionContext, inspect_create_workshop, create_workshop, inspect_create_workbench, create_workbench
+from actions import ActionContext, inspect_create_workshop, create_workshop
 from changeset import ChangeSet
 from workshop_application import parse_workshop_names
 from requirements import RequirementsClarifier

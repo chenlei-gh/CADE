@@ -16,7 +16,7 @@ sys.path.insert(0, str(SKILL_ROOT / "skills"))
 
 from intent import (
     Intent, IntentType, ImpactReport, Severity, DevelopmentPlan, ActionStep,
-    Planner, plan, plan_batch, merge_plans, analyze, analyze_batch,
+    Planner, plan_batch, merge_plans, analyze, analyze_batch,
 )
 
 total = passed = 0

@@ -8,7 +8,7 @@ P1: Layer on top of existing DependencyGraph + get_dependents().
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from intent.models import ImpactReport, Severity
 

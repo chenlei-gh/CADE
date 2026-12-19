@@ -7,7 +7,7 @@ Verify every link, path, version, badge, and reference across the project.
 Run: python test_deep_audit.py
 """
 
-import json, re, sys, os
+import re, sys
 from pathlib import Path
 
 SKILL_ROOT = Path(__file__).parent.parent

@@ -15,6 +15,6 @@ Naming note: `intent/` (singular, this package) is the Intent ENGINE
 create_feature, ...). They differ by one letter — do not confuse them.
 """
 
-from intent.models import ActionStep, DevelopmentPlan, ImpactReport, Intent, IntentType, Severity
-from intent.planner import Planner, merge_plans, plan, plan_batch
-from intent.impact import analyze, analyze_batch
+from intent.models import ActionStep, DevelopmentPlan, ImpactReport, Intent, IntentType, Severity  # noqa: F401
+from intent.planner import Planner, merge_plans, plan, plan_batch  # noqa: F401
+from intent.impact import analyze, analyze_batch  # noqa: F401

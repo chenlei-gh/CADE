@@ -62,9 +62,7 @@ Supported types (17 validated B28 templates):
 """
 
 import argparse
-import os
 import re
-import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional

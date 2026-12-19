@@ -16,7 +16,7 @@ from pathlib import Path
 SKILL_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL_ROOT / "skills"))
 
-from kernel import Kernel, KernelMode, KernelResult, KernelState, ModePolicy, POLICIES
+from kernel import Kernel, KernelMode, KernelResult, KernelState, POLICIES
 
 total = passed = 0
 

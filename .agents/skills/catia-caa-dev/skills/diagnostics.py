@@ -19,15 +19,12 @@ Diagnostic categories:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
 from meta_model import (
-    Command,
-    Framework,
-    Module,
     WorkspaceSnapshot,
 )
 

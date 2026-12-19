@@ -12,7 +12,6 @@ Unified Driver for P0-2 Verification:
 import os
 import sys
 import re
-import glob
 import json
 import math
 import uuid
@@ -20,7 +19,7 @@ import time
 import argparse
 import pathlib
 import threading
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, Optional, Tuple
 
 SKILL_ROOT = pathlib.Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL_ROOT / "skills"))
@@ -31,7 +30,6 @@ from run import (
     identify_target_cnext,
     verify_module_loaded,
     get_processes_snapshot_win32,
-    get_process_loaded_modules,
     run_catia_macro,
 )
 

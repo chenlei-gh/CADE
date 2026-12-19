@@ -25,12 +25,10 @@ Key differences from create_workbench():
 from __future__ import annotations
 
 import base64
-from datetime import datetime
 import hashlib
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Tuple
-import uuid
+from typing import Any, Dict, Optional
 import xml.etree.ElementTree as ET
 
 from changeset import ChangeSet
@@ -39,7 +37,6 @@ from actions import (
     _error,
     _result,
     _read_file_bytes_and_text,
-    _resolve_icon_bytes,
 )
 from workshop_codegen import render_workshop_files
 

@@ -14,7 +14,6 @@ from pathlib import Path
 SKILL = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL / "skills"))
 
-from changeset import ChangeSet
 from kernel import Kernel, KernelMode
 
 total = passed = 0

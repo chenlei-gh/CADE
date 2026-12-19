@@ -13,7 +13,6 @@ Contract:
 """
 
 import sys
-import tempfile
 from pathlib import Path
 
 SKILL = Path(__file__).parent.parent

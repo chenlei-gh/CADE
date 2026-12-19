@@ -913,7 +913,7 @@ def cmd_icon(args):
         print("                 [--badge <plus|pencil|refresh|check|search>] [--image <path>] [--out-dir <dir>]")
         return 1
 
-    from icon_studio import UniversalIconStudio, generate_icon, deploy_icon
+    from icon_studio import generate_icon, deploy_icon
     import json
 
     name = args[0]

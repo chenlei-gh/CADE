@@ -11,16 +11,12 @@ sys.path.insert(0, str(SKILL / "skills"))
 
 from actions import ActionContext
 from diagnostics import (
-    Diagnostic,
-    DiagnosticsEngine,
     FixAction,
     FixPlan,
-    Severity,
     apply_all_fixplans,
     apply_fixplan,
-    diagnose_workspace,
 )
-from meta_model import Command, Framework, Module, WorkspaceSnapshot
+from meta_model import Command, Framework, Module
 
 total = passed = 0
 

@@ -16,9 +16,8 @@ from __future__ import annotations
 
 import argparse
 import re
-import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
 from meta_model import (
     Command,
@@ -31,7 +30,7 @@ from meta_model import (
     Workbench,
     WorkspaceSnapshot,
 )
-from utils import Cache, Logger, output_json
+from utils import Logger, output_json
 
 # ─── Analyzer ────────────────────────────────────────────────────
 

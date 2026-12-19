@@ -20,8 +20,6 @@ SKILL_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL_ROOT / "skills"))
 
 from package_c2_driver import (  # noqa: E402
-    PHASE_A_DIRNAME,
-    PHASE_B_DIRNAME,
     SAVED_PART_NAME as C2_PART,
 )
 from package_c3_driver import (  # noqa: E402

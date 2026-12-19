@@ -15,8 +15,6 @@ Run:  python tests/test_intent_gate.py
 """
 
 import json
-import os
-import shutil
 import subprocess
 import sys
 import tempfile

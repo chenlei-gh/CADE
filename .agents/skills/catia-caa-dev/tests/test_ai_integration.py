@@ -66,7 +66,7 @@ print("\n" + "=" * 70)
 print("  2. AI: 'list modules'")
 print("=" * 70)
 
-from actions import list_modules, list_commands, list_interfaces
+from actions import list_modules
 
 r = list_modules(ctx)
 check("list_modules returns dict", isinstance(r, dict))
@@ -264,9 +264,7 @@ print("=" * 70)
 
 # All errors should follow same format: {status: "error", message: "..."}
 from build import error_result
-from refactor import rename_command
 from intents import create_feature, create_extension
-from run import check_catia_running as catia_status
 
 error_sources = [
     ("build", error_result("test error")),

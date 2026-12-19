@@ -27,12 +27,10 @@ sys.path.insert(0, str(SKILL_ROOT / "tools"))
 
 from form_feature_verifier import (
     EvidenceLevel,
-    evaluate_coexistence,
     evaluate_mode_a_form_feature,
     evaluate_mode_b_tool_object,
     generate_probe_source,
     parse_probe_output,
-    render_markdown_matrix,
     verify_form_feature,
 )
 

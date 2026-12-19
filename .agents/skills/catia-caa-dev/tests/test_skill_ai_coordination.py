@@ -7,7 +7,6 @@ Skill-AI 协同性检查 & Runtime API Response Chain
 """
 
 import inspect
-import json
 import sys
 from pathlib import Path
 
@@ -20,7 +19,6 @@ from actions import (
     analyze_workspace,
     cleanup_old_backups,
     create_command,
-    create_dialog,
     delete_command,
     find_orphaned_files,
     get_dependencies,
@@ -325,7 +323,7 @@ from intents import (
     create_extension,
     create_feature,
 )
-from meta_model import Command, Dialog, WorkspaceSnapshot
+from meta_model import Command, Dialog
 from refactor import move_command, rename_command
 from run import check_catia_running as run_check_catia
 

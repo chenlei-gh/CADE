@@ -11,7 +11,7 @@ from pathlib import Path
 SKILL = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL / "skills"))
 
-from requirements import RequirementsClarifier, RequirementsDecomposer, ClarificationResult, Decision
+from requirements import RequirementsClarifier, RequirementsDecomposer, ClarificationResult
 
 total = passed = 0
 
@@ -118,7 +118,7 @@ ck("unknown key → no crash", isinstance(e, dict))
 # [7] Integration: kernel.py extras applied to generated files
 # ═══════════════════════════════════════════════════════════════
 print("\n[7] Integration: kernel applies extras to files")
-from kernel import Kernel, KernelMode
+from kernel import Kernel
 
 ws = Path(tempfile.mkdtemp(prefix="cade_extras_"))
 k = Kernel(workspace_root=str(ws))

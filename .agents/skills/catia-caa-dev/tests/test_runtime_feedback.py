@@ -18,9 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "skills"))
 from cade import cmd_feedback, _print_kernel
 from kernel import Kernel, KernelMode
 from maintenance_context import (
-    MaintenanceContext,
     load_context,
-    save_context,
     attach_build_result,
     record_runtime_feedback,
 )

@@ -11,7 +11,7 @@ from pathlib import Path
 SKILL_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL_ROOT / "skills"))
 
-from meta_model import Framework, Module, Command, Dialog, Interface, Component, Workbench
+from meta_model import Framework, Module, Command, Dialog, Interface
 
 total = passed = 0
 

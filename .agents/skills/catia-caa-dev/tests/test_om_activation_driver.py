@@ -419,7 +419,6 @@ with tempfile.TemporaryDirectory() as td_rt:
        ev_l4_bool_time["L4"]["evidence"]["probe_contract"]["credentials_provided"] is False)
 
     # Case G4 (Strict Type Boundary Defense): Reject non-finite session_start_time (inf, nan)
-    import math
     ev_l4_inf_time = driver.evaluate_layered_evidence(
         rt_ws, probe_log_file=probe_log,
         expected_nonce=test_nonce, expected_cnext_pid=test_pid, session_start_time=float("inf")

@@ -54,7 +54,6 @@ import argparse
 import hashlib
 import json
 import re
-import sys
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
@@ -64,12 +63,7 @@ from analyzer import WorkspaceAnalyzer
 from changeset import ChangeSet, Patch
 from meta_model import (
     Command,
-    Dialog,
-    Framework,
-    Interface,
-    Module,
     Visibility,
-    Workbench,
     WorkspaceSnapshot,
 )
 import snapshot_invalidation

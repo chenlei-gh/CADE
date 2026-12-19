@@ -16,7 +16,7 @@ import sys
 import tempfile
 import pathlib
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 TESTS_DIR = pathlib.Path(__file__).parent
 SKILL_ROOT = TESTS_DIR.parent

@@ -19,7 +19,6 @@ Covers:
 """
 
 import codecs
-import os
 import shutil
 import sys
 import tempfile

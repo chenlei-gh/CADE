@@ -7,10 +7,10 @@ to produce ordered, validated development plans.
 
 import json
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from intent.models import (
-    ActionStep, DevelopmentPlan, ImpactReport, Intent,
+    ActionStep, DevelopmentPlan, Intent,
     IntentType, Severity,
 )
 

@@ -25,12 +25,10 @@ sys.path.insert(0, str(SKILL / "skills"))
 from actions import (
     ActionContext,
     find_orphaned_files,
-    get_dependencies,
-    list_modules,
     validate_workspace,
 )
 from changeset import ChangeSet, Patch
-from meta_model import Command, Component, Framework, Module, WorkspaceSnapshot
+from meta_model import Command, Component
 
 total = passed = 0
 

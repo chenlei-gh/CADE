@@ -11,7 +11,7 @@ from pathlib import Path
 SKILL = Path(__file__).parent.parent
 sys.path.insert(0, str(SKILL / "skills"))
 
-from verifier import CodeVerifier, CodeIssue, CodeVerifyResult
+from verifier import CodeVerifier, CodeVerifyResult
 
 total = passed = 0
 

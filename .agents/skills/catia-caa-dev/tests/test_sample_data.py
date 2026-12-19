@@ -41,7 +41,7 @@ print("=" * 60)
 
 # ── 1. Index loading ──────────────────────────────────────────────
 print("\n[1] Index Loading & Meta")
-from sample_data_index import SampleDataIndex, CACHE_STATS
+from sample_data_index import SampleDataIndex
 
 sdi = SampleDataIndex.load(SKILL_ROOT)
 ck("index loaded", sdi._loaded, f"{sdi.total_count} files")

@@ -28,7 +28,6 @@ from actions import (
 from meta_model import (
     Command,
     DependencyGraph,
-    Entity,
     Framework,
     Module,
     RelationType,
