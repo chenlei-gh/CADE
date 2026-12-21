@@ -1111,7 +1111,10 @@ def cmd_edit_logic(args):
 
     # 1. Static verification (no disk write needed)
     from verifier import CodeVerifier
-    verifier = CodeVerifier(SKILL_ROOT)
+    # SKILL_ROOT is skills/ here (sys.path bootstrap), not the skill root.
+    # CodeVerifier resolves header_map/method_index under <root>/cache, so
+    # passing skills/ read a stale index and false-flagged real headers.
+    verifier = CodeVerifier(SKILL_ROOT.parent)
     issues = verifier.verify_file(file_arg, new_content)
     errors = [i for i in issues if i.severity == "error"]
     if errors:
