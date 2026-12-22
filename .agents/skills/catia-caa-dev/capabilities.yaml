@@ -236,6 +236,18 @@ capabilities:
     forbidden:
       - 手动改生成代码（应走 repair，见 SKILL.md 强制工作流）
 
+
+  - name: edit_logic
+    description: 经验证与回滚保护手写逻辑编辑（静态核验+ChangeSet+意图闸门）
+    triggers:
+      - 编辑逻辑
+      - 手写代码
+      - edit logic
+      - edit-logic
+      - 修改算法
+    bindings:
+      cli: cade edit-logic --file <path> --reason "<why>" [--content-file <f>] [--workspace ws]
+    note: 仅当既有生成器/修复器无法覆盖手写算法时使用，强制静态头文件/API校验、创建回滚点并自动签署意图声明
   - name: refactor_code
     description: 重构（rename/move 命令与模块）
     triggers:

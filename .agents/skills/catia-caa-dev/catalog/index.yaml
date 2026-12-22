@@ -177,6 +177,7 @@ Kernel 检索时自动展开：用户搜 "倒角" → 匹配 chamfer, bevel, edg
 | part.hole | knowledge/part/hole.md | hole, diameter, depth, counterbore | CATIHole | R19+ |
 | part.chamfer | knowledge/part/chamfer.md | chamfer, bevel, angle | CATIChamfer | R19+ |
 | product.assembly | knowledge/product/assembly.md | assembly, product, component, constraint | CATIProduct, CATIPrtContainer | R19+ |
+| product.step_import_flattened_partnumber | knowledge/product/step_import_flattened_partnumber.md | STEP, import, PartNumber, flattened path, backslash, 路径压进 PartNumber, 叶子零件, leaf part, 通用名撞车, PartBody, PIVOT, BOM 聚合键, GetChildren, pywin32 乱码 | CATIProduct, CATIAProduct, CATIAProducts, CATIACollection | R19+ |
 | drawing.basics | knowledge/drawing/drawing_basics.md | drawing, sheet, view, projection, section | CATIDrwView, CATIDrwSheet | R19+ |
 | drawing.annotations | knowledge/drawing/drawing_annotations.md | annotation, dimension, table, BOM, title block | CATIDrwDim, CATIDrwTable | R19+ |
 | surface.basics | knowledge/surface/surface_basics.md | surface, GSD, extrude, sweep, offset, join | CATIGSMFactory, CATIGSMSweep | R19+ |
