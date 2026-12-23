@@ -24,6 +24,7 @@ from meta_model import (
     Command,
     WorkspaceSnapshot,
 )
+from utils import read_text_strict
 
 # ─── Refactor Operations ─────────────────────────────────────────
 
@@ -77,14 +78,14 @@ def rename_command(
     for f in cmd.all_files:
         if f.exists():
             new_path = f.parent / f.name.replace(old_name, new_name, 1)
-            content = f.read_text(encoding="utf-8", errors="replace")
+            content = read_text_strict(f)
             cs.add_create(str(new_path), content.replace(old_name, new_name))
             cs.add_delete(f)
 
     # 2. Update Imakefile
     imake = mod.imakefile_path()
     if imake.exists():
-        content = imake.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(imake)
         new_content = content.replace(old_name, new_name)
         if new_content != content:
             cs.add_modify(str(imake), new_content)
@@ -94,7 +95,7 @@ def rename_command(
     if fw:
         dico = fw.dictionary_path()
         if dico.exists():
-            content = dico.read_text(encoding="utf-8", errors="replace")
+            content = read_text_strict(dico)
             new_content = _update_dico_component(content, old_name, new_name)
             if new_content != content:
                 cs.add_modify(str(dico), new_content)
@@ -102,7 +103,7 @@ def rename_command(
         # 4. Update NLS
         nls_file = fw.catalog_path()
         if nls_file.exists():
-            content = nls_file.read_text(encoding="utf-8", errors="replace")
+            content = read_text_strict(nls_file)
             new_content = content.replace(old_name, new_name)
             if new_content != content:
                 cs.add_modify(str(nls_file), new_content)
@@ -111,7 +112,7 @@ def rename_command(
     for wb in snapshot.get_all_workbenches():
         for wb_file in [wb.addin_header, wb.addin_source]:
             if wb_file and wb_file.exists():
-                content = wb_file.read_text(encoding="utf-8", errors="replace")
+                content = read_text_strict(wb_file)
                 new_content = content.replace(old_name, new_name)
                 if new_content != content:
                     cs.add_modify(str(wb_file), new_content)
@@ -180,9 +181,7 @@ def rename_interface(
                         # Update component files
                         for comp_file in [comp.header, comp.source, comp.tie_header]:
                             if comp_file and comp_file.exists():
-                                content = comp_file.read_text(
-                                    encoding="utf-8", errors="replace"
-                                )
+                                content = read_text_strict(comp_file)
                                 new_content = content.replace(old_name, new_name)
                                 if new_content != content:
                                     cs.add_modify(str(comp_file), new_content)
@@ -193,9 +192,7 @@ def rename_interface(
         cs.add_delete(iface.header)
         cs.add_create(
             str(new_path),
-            iface.header.read_text(encoding="utf-8", errors="replace").replace(
-                old_name, new_name
-            ),
+            read_text_strict(iface.header).replace(old_name, new_name),
         )
 
     if iface.idl_file and iface.idl_file.exists():
@@ -205,9 +202,7 @@ def rename_interface(
         cs.add_delete(iface.idl_file)
         cs.add_create(
             str(new_path),
-            iface.idl_file.read_text(encoding="utf-8", errors="replace").replace(
-                old_name, new_name
-            ),
+            read_text_strict(iface.idl_file).replace(old_name, new_name),
         )
 
     # Update Dictionary
@@ -215,7 +210,7 @@ def rename_interface(
     if fw:
         dico = fw.dictionary_path()
         if dico.exists():
-            content = dico.read_text(encoding="utf-8", errors="replace")
+            content = read_text_strict(dico)
             new_content = _update_dico_interface(content, old_name, new_name)
             if new_content != content:
                 cs.add_modify(str(dico), new_content)
@@ -310,14 +305,12 @@ def move_command(
             rel = f.relative_to(src_mod.path)
             new_path = tgt_mod.path / rel
             cs.add_delete(f)
-            cs.add_create(
-                str(new_path), f.read_text(encoding="utf-8", errors="replace")
-            )
+            cs.add_create(str(new_path), read_text_strict(f))
 
     # 2. Remove from source Imakefile
     src_imake = src_mod.imakefile_path()
     if src_imake.exists():
-        content = src_imake.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(src_imake)
         new_content = "\n".join(
             [l for l in content.split("\n") if command_name not in l]
         )
@@ -326,7 +319,7 @@ def move_command(
     # 3. Add to target Imakefile
     tgt_imake = tgt_mod.imakefile_path()
     if tgt_imake.exists():
-        content = tgt_imake.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(tgt_imake)
         new_sources = cmd.imakefile_sources()
         if new_sources not in content:
             new_content = content.replace(
@@ -339,7 +332,7 @@ def move_command(
     if fw:
         dico = fw.dictionary_path()
         if dico.exists():
-            content = dico.read_text(encoding="utf-8", errors="replace")
+            content = read_text_strict(dico)
             new_content = _update_dico_command_lib(
                 content, command_name, old_lib, new_lib
             )
@@ -416,7 +409,7 @@ def rename_module(
         if f.is_file():
             rel = f.relative_to(old_mod.path)
             new_path = old_mod.path.parent / new_mod_name / rel
-            content = f.read_text(encoding="utf-8", errors="replace")
+            content = read_text_strict(f)
             # Replace old module name references inside files
             content = content.replace(old_lib, new_lib)
             cs.add_create(str(new_path), content)
@@ -425,7 +418,7 @@ def rename_module(
     # 2. Update Dictionary (lib reference)
     dico = fw.dictionary_path()
     if dico.exists():
-        content = dico.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(dico)
         cs.add_modify(str(dico), content.replace(f"lib{old_lib}", f"lib{new_lib}"))
 
     cs.metadata["refactor"] = {
@@ -531,7 +524,7 @@ interface {new_interface_name} : CATBaseUnknown {{
 
     # 3. Update component header to include new interface
     if comp.header and comp.header.exists():
-        content = comp.header.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(comp.header)
         # Add TIE include
         tie_include = f'#include "TIE_{new_interface_name}.h"'
         if tie_include not in content:
@@ -543,7 +536,7 @@ interface {new_interface_name} : CATBaseUnknown {{
     if fw:
         dico = fw.dictionary_path()
         if dico.exists():
-            content = dico.read_text(encoding="utf-8", errors="replace")
+            content = read_text_strict(dico)
             entry = f"{component_name}  {new_interface_name}  lib{mod.bare_name}"
             if entry not in content:
                 cs.add_modify(str(dico), content + f"\n{entry}\n")

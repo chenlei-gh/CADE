@@ -13,7 +13,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 # Workspace-scoped Logger/Cache buckets (logs/<hash>/, cache/<hash>/) are
 # append-only: every test run or new workspace creates a bucket that is never
@@ -130,6 +130,74 @@ def gc_stale_buckets(bucket_root: Path) -> int:
         return removed
     except Exception:
         return 0
+
+
+def is_simplified_chinese_path(path: Path) -> bool:
+    """Return True if any path component is 'Simplified_Chinese' (case-insensitive)."""
+    return any(part.lower() == "simplified_chinese" for part in Path(path).parts)
+
+
+def text_encoding_for(path: Path) -> str:
+    """Text encoding for written CAA files.
+
+    CATIA V5 reads message catalogs in the system locale codepage, not UTF-8:
+    official B28 Simplified_Chinese/*.CATNls files are GBK-encoded. Writing
+    Chinese catalogs as UTF-8 makes CNEXT display mojibake. Everything under a
+    Simplified_Chinese/ directory is therefore written as GBK; all other files
+    stay UTF-8.
+    """
+    if is_simplified_chinese_path(path):
+        return "gbk"
+    return "utf-8"
+
+
+def decode_text_strict(raw: bytes, path: Optional[Path] = None) -> Tuple[str, str]:
+    """Strictly decode text bytes without lossy replacement.
+
+    Tries UTF-8 then GBK (reversed when ``path`` is under ``Simplified_Chinese/``
+    unless a UTF-8 BOM is present). Raises ``UnicodeDecodeError`` if neither
+    encoding succeeds.
+    """
+    has_utf8_bom = raw.startswith(b"\xef\xbb\xbf")
+    if path is not None and is_simplified_chinese_path(path) and not has_utf8_bom:
+        candidates = ("gbk", "utf-8")
+    else:
+        candidates = ("utf-8", "gbk")
+
+    last_err: Optional[UnicodeDecodeError] = None
+    for enc in candidates:
+        try:
+            return raw.decode(enc), enc
+        except UnicodeDecodeError as exc:
+            last_err = exc
+
+    target = str(path) if path is not None else "<bytes>"
+    assert last_err is not None
+    raise UnicodeDecodeError(
+        last_err.encoding,
+        last_err.object,
+        last_err.start,
+        last_err.end,
+        f"cannot decode '{target}' as {' or '.join(candidates)}: {last_err.reason}",
+    )
+
+
+def read_text_with_encoding(path: Path) -> Tuple[str, str]:
+    """Read a text file strictly with universal-newline normalization.
+
+    Returns ``(text, detected_encoding)`` where CRLF/CR are normalized to LF,
+    matching ``Path.read_text()`` so callers writing via ``newline="\\r\\n"``
+    do not produce doubled ``\\r\\r\\n``.
+    """
+    p = Path(path)
+    text, enc = decode_text_strict(p.read_bytes(), p)
+    return text.replace("\r\n", "\n").replace("\r", "\n"), enc
+
+
+def read_text_strict(path: Path) -> str:
+    """Read a text file strictly without ``errors='replace'``."""
+    text, _ = read_text_with_encoding(path)
+    return text
 
 
 def ensure_utf8_stdio() -> None:

@@ -67,7 +67,7 @@ from meta_model import (
     WorkspaceSnapshot,
 )
 import snapshot_invalidation
-from utils import Logger, output_json, render_template
+from utils import Logger, output_json, read_text_strict, render_template, text_encoding_for
 
 # ─── ActionContext ───────────────────────────────────────────────
 
@@ -251,21 +251,12 @@ def _queue_nls(cs: ChangeSet, path: Path, content: str, source: str):
     only to make conflict warnings traceable.
     """
     key = str(path)
-    # Existing Simplified_Chinese catalogs are GBK on disk (CATIA locale
-    # codepage convention); read with the matching encoding or every key would
-    # be compared against mojibake.
-    disk_enc = (
-        "gbk"
-        if any(part.lower() == "simplified_chinese" for part in path.parts)
-        else "utf-8"
-    )
-
     if key in cs.created:
         base, write = cs.created[key], cs.add_create
     elif key in cs.modified:
         base, write = cs.modified[key], cs.add_modify
     elif path.exists():
-        base = path.read_text(encoding=disk_enc, errors="replace")
+        base = read_text_strict(path)
         write = cs.add_modify
     else:
         # Brand-new catalog: run the same key-exact contract as the merge
@@ -1616,8 +1607,7 @@ def inspect_header_resources(
         elif cs is not None and key in cs.created:
             base = cs.created[key]
         elif file_path.exists():
-            enc = "gbk" if is_gbk else "utf-8"
-            base = file_path.read_text(encoding=enc, errors="replace")
+            base = read_text_strict(file_path)
 
         if not base:
             return None
@@ -2733,7 +2723,7 @@ def inspect_delete_command(
     if fw:
         nls_path = fw.cnext_dir() / "resources" / "msgcatalog" / f"{matched_hdr_cls}.CATNls"
         if nls_path.exists():
-            nls_text = nls_path.read_text(encoding="utf-8", errors="replace")
+            nls_text = read_text_strict(nls_path)
             if f"{matched_hdr_cls}.{matched_hdr_id}" in nls_text or matched_hdr_id in nls_text:
                 orphan_resources.append({
                     "type": "nls",
@@ -3250,7 +3240,7 @@ def _read_file_bytes_and_text(
     if cs is not None:
         if p_str in cs.created:
             text = cs.created[p_str]
-            enc = "utf-8"
+            enc = text_encoding_for(p)
             if p.exists():
                 try:
                     p.read_bytes().decode("utf-8")
@@ -3263,7 +3253,7 @@ def _read_file_bytes_and_text(
             return text.encode(enc), text, enc
         if p_str in cs.modified:
             text = cs.modified[p_str]
-            enc = "utf-8"
+            enc = text_encoding_for(p)
             if p.exists():
                 try:
                     p.read_bytes().decode("utf-8")
@@ -3559,7 +3549,7 @@ def inspect_rename_command(
     if fw:
         nls_path = fw.cnext_dir() / "resources" / "msgcatalog" / f"{matched_hdr_cls}.CATNls"
         if nls_path.exists():
-            nls_text = nls_path.read_text(encoding="utf-8", errors="replace")
+            nls_text = read_text_strict(nls_path)
             if f"{matched_hdr_cls}.{matched_hdr_id}" in nls_text or matched_hdr_id in nls_text:
                 affected_resources.append({
                     "type": "nls",

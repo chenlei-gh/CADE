@@ -1096,18 +1096,58 @@ def cmd_edit_logic(args):
         print(json.dumps({"status": "error", "message": f"workspace not found: {ws}"}))
         return 1
 
+    from utils import decode_text_strict, read_text_with_encoding, text_encoding_for
+
     target = ws / file_arg
+    expected_enc = text_encoding_for(target)
     if content_file:
         content_path = Path(content_file)
         if not content_path.is_file():
             print(json.dumps({"status": "error", "message": f"content file not found: {content_file}"}))
             return 1
-        new_content = content_path.read_text(encoding="utf-8", errors="replace")
+        try:
+            new_content, _ = read_text_with_encoding(content_path)
+        except UnicodeDecodeError as exc:
+            print(json.dumps({
+                "status": "error",
+                "message": f"cannot decode content file '{content_path}': {exc}",
+            }, ensure_ascii=False))
+            return 1
+        if target.is_file() and expected_enc != "gbk":
+            try:
+                _, target_enc = decode_text_strict(target.read_bytes())
+            except UnicodeDecodeError:
+                target_enc = ""
+            if target_enc == "gbk":
+                print(json.dumps({
+                    "status": "error",
+                    "message": (
+                        f"refusing to silently transcode GBK target '{target}' "
+                        f"to '{expected_enc}'"
+                    ),
+                }, ensure_ascii=False))
+                return 1
     else:
         if not target.is_file():
             print(json.dumps({"status": "error", "message": f"target file not found: {target}"}))
             return 1
-        new_content = target.read_text(encoding="utf-8", errors="replace")
+        try:
+            new_content, target_enc = read_text_with_encoding(target)
+        except UnicodeDecodeError as exc:
+            print(json.dumps({
+                "status": "error",
+                "message": f"cannot decode target file '{target}': {exc}",
+            }, ensure_ascii=False))
+            return 1
+        if target_enc == "gbk" and expected_enc != "gbk":
+            print(json.dumps({
+                "status": "error",
+                "message": (
+                    f"refusing to silently transcode GBK target '{target}' "
+                    f"to '{expected_enc}'"
+                ),
+            }, ensure_ascii=False))
+            return 1
 
     # 1. Static verification (no disk write needed)
     from verifier import CodeVerifier

@@ -27,6 +27,7 @@ from typing import List, Optional
 from meta_model import (
     WorkspaceSnapshot,
 )
+from utils import read_text_strict
 
 # ─── FixPlan ──────────────────────────────────────────────────────
 
@@ -173,7 +174,7 @@ class DiagnosticsEngine:
                 )
                 continue
 
-            dico_content = dico.read_text(encoding="utf-8", errors="replace")
+            dico_content = read_text_strict(dico)
 
             # Check that any Addin classes implemented in modules are registered in .dico
             for mod in fw.modules:
@@ -233,7 +234,7 @@ class DiagnosticsEngine:
                 )
                 continue
 
-            nls_content = nls_file.read_text(encoding="utf-8", errors="replace")
+            nls_content = read_text_strict(nls_file)
 
             for mod in fw.modules:
                 for cmd in mod.commands:
@@ -714,7 +715,7 @@ def apply_fixplan(fix_plan: FixPlan, workspace_root: Path) -> dict:
 
         elif fix_plan.action == FixAction.APPEND_LINE:
             if file_path.exists() and fix_plan.line:
-                old = file_path.read_text(encoding="utf-8", errors="replace")
+                old = read_text_strict(file_path)
                 new = old.rstrip("\n") + "\n" + fix_plan.line + "\n"
                 cs.add_modify(str(file_path), new)
             else:
@@ -725,7 +726,7 @@ def apply_fixplan(fix_plan: FixPlan, workspace_root: Path) -> dict:
 
         elif fix_plan.action == FixAction.INSERT_LINE:
             if file_path.exists() and fix_plan.line and fix_plan.after_line:
-                old = file_path.read_text(encoding="utf-8", errors="replace")
+                old = read_text_strict(file_path)
                 lines = old.split("\n")
                 inserted = False
                 new_lines = []
@@ -744,7 +745,7 @@ def apply_fixplan(fix_plan: FixPlan, workspace_root: Path) -> dict:
 
         elif fix_plan.action == FixAction.DELETE_LINE:
             if file_path.exists() and fix_plan.delete_target:
-                old = file_path.read_text(encoding="utf-8", errors="replace")
+                old = read_text_strict(file_path)
                 new = "\n".join(
                     [l for l in old.split("\n") if fix_plan.delete_target not in l]
                 )
@@ -753,7 +754,7 @@ def apply_fixplan(fix_plan: FixPlan, workspace_root: Path) -> dict:
 
         elif fix_plan.action == FixAction.REPLACE_LINE:
             if file_path.exists() and fix_plan.delete_target and fix_plan.line:
-                old = file_path.read_text(encoding="utf-8", errors="replace")
+                old = read_text_strict(file_path)
                 new = old.replace(fix_plan.delete_target, fix_plan.line)
                 if new != old:
                     cs.add_modify(str(file_path), new)
@@ -761,7 +762,7 @@ def apply_fixplan(fix_plan: FixPlan, workspace_root: Path) -> dict:
         elif fix_plan.action == FixAction.RENAME:
             # File rename: delete old, create new with same content
             if file_path.exists() and fix_plan.line:
-                content = file_path.read_text(encoding="utf-8", errors="replace")
+                content = read_text_strict(file_path)
                 new_content = content.replace(
                     fix_plan.entity_name or "", fix_plan.line or ""
                 )

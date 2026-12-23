@@ -36,22 +36,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from utils import render_template
+from utils import decode_text_strict, read_text_strict, render_template, text_encoding_for
 import snapshot_invalidation
 
 
 def _text_encoding_for(path: Path) -> str:
-    """Text encoding for written files.
-
-    CATIA V5 reads message catalogs in the system locale codepage, not UTF-8:
-    official B28 Simplified_Chinese/*.CATNls files are GBK-encoded. Writing
-    Chinese catalogs as UTF-8 makes CNEXT display mojibake. Everything under a
-    Simplified_Chinese/ directory is therefore written as GBK; all other files
-    stay UTF-8.
-    """
-    if any(part.lower() == "simplified_chinese" for part in path.parts):
-        return "gbk"
-    return "utf-8"
+    """Text encoding for written files (delegates to ``utils.text_encoding_for``)."""
+    return text_encoding_for(path)
 
 
 # ─── Patch ───────────────────────────────────────────────────────
@@ -505,23 +496,27 @@ class ChangeSet:
                     raw = p.read_bytes()
                 except Exception:
                     raw = None
-                try:
-                    text = p.read_text(encoding="utf-8", errors="replace")
-                except UnicodeDecodeError:
-                    text = None
+                text: Optional[str] = None
+                if raw is not None:
+                    try:
+                        text, _ = decode_text_strict(raw, p)
+                    except UnicodeDecodeError:
+                        text = None
                 self._backups[path_str] = (text, raw)
 
         # 2. Backup deleted files (P0-005 fix)
         for p in self.deleted:
             if p.exists():
                 try:
-                    text = p.read_text(encoding="utf-8", errors="replace")
-                except UnicodeDecodeError:
-                    text = None
-                try:
                     raw = p.read_bytes()
                 except Exception:
                     raw = None
+                text = None
+                if raw is not None:
+                    try:
+                        text, _ = decode_text_strict(raw, p)
+                    except UnicodeDecodeError:
+                        text = None
                 self._deleted_backups[str(p)] = (text, raw)
 
         # ── Apply operations (with rollback on failure) ──
@@ -746,8 +741,9 @@ class ChangeSet:
                     if raw is not None:
                         Path(path_str).write_bytes(raw)
                     elif text is not None:
+                        enc = _text_encoding_for(Path(path_str))
                         Path(path_str).write_text(
-                            text, encoding="utf-8", newline="\r\n"
+                            text, encoding=enc, newline="\r\n"
                         )
                 except Exception:
                     pass
@@ -804,7 +800,8 @@ class ChangeSet:
                 if raw is not None:
                     Path(path_str).write_bytes(raw)
                 elif text is not None:
-                    Path(path_str).write_text(text, encoding="utf-8", newline="\r\n")
+                    enc = _text_encoding_for(Path(path_str))
+                    Path(path_str).write_text(text, encoding=enc, newline="\r\n")
             except Exception as e:
                 result["errors"].append(f"Failed to restore deleted {path_str}: {e}")
 
@@ -830,7 +827,11 @@ class ChangeSet:
             raw = patch.file.read_bytes()
         except Exception:
             raw = None
-        content = patch.file.read_text(encoding="utf-8", errors="replace")
+        if raw is not None:
+            content, _ = decode_text_strict(raw, patch.file)
+        else:
+            content = read_text_strict(patch.file)
+        content = content.replace("\r\n", "\n").replace("\r", "\n")
         self._backups[str(patch.file)] = (content, raw)
         lines = content.split("\n")
 
@@ -916,7 +917,13 @@ class ChangeSet:
             if patch.line_start is not None and patch.line_end is not None:
                 del lines[patch.line_start - 1 : patch.line_end]
 
-        patch.file.write_text("\n".join(lines), encoding="utf-8", newline="\r\n")
+        enc = _text_encoding_for(patch.file)
+        patch.file.write_text(
+            "\n".join(lines),
+            encoding=enc,
+            errors=("replace" if enc == "gbk" else "strict"),
+            newline="\r\n",
+        )
 
     # ── Serialization ──────────────────────────────────────────────
 
