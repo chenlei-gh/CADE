@@ -1,3 +1,7 @@
+param(
+    [Parameter(Mandatory = $true)][uint32]$TargetPid,
+    [Parameter(Mandatory = $true)][string]$Pattern
+)
 Add-Type @"
 using System;
 using System.Text;
@@ -14,18 +18,17 @@ public class F {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
 }
 "@
-# Usage: powershell -File cade_findbtn.ps1 <targetPid>
+# Usage: powershell -File cade_findbtn.ps1 <TargetPid> <RegexPattern>
 # Brute-force EnumChildWindows + title-text matching, because Win32
 # TB_BUTTONCOUNT / UI Automation do NOT reliably work on CATIA's custom
-# toolbar widgets. Edit the -match pattern below to your command class names.
-$targetPid = [uint32]$args[0]
+# toolbar widgets.
 $results = New-Object System.Collections.ArrayList
 $allTop = New-Object System.Collections.ArrayList
 $cbTop = {
     param($h, $l)
     $p = 0
     [void][F]::GetWindowThreadProcessId($h, [ref]$p)
-    if ($p -eq $targetPid) { [void]$allTop.Add($h) }
+    if ($p -eq $TargetPid) { [void]$allTop.Add($h) }
     return $true
 }
 [void][F]::EnumWindows($cbTop, [IntPtr]::Zero)
@@ -35,7 +38,7 @@ $cbChild = {
     $t = New-Object System.Text.StringBuilder 256
     [void][F]::GetWindowText($h, $t, 256)
     $title = $t.ToString()
-    if ($title -match "CADEDlgTest4Cmd|CADEStateCommand|CADEIconTestCmd|CADETestModule") {
+    if ($title -match $Pattern) {
         $c = New-Object System.Text.StringBuilder 64
         [void][F]::GetClassName($h, $c, 64)
         $r = New-Object F+RECT

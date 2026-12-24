@@ -3,13 +3,11 @@
 """
 Code Reuse Checker for CATIA CAA Development
 Prevents "reinventing the wheel" by analyzing existing codebase
-Integrated with evolution system for continuous improvement
 """
 
 import json
 import os
 import sys
-from datetime import datetime
 from pathlib import Path
 from typing import Dict, List
 
@@ -139,7 +137,7 @@ class CodeReuseChecker:
         print(f"[3/6] Checking CAASystem.edu samples...")
 
         if not Path(CAA_SYSTEM_PATH).exists():
-            print("  ⚠ CAASystem.edu not found")
+            print("  [!] CAASystem.edu not found")
             return []
 
         similar = []
@@ -152,7 +150,7 @@ class CodeReuseChecker:
         self.results["similar_in_samples"] = similar
 
         if similar:
-            print(f"  ℹ Found {len(similar)} example(s) in CAASystem.edu")
+            print(f"  [i] Found {len(similar)} example(s) in CAASystem.edu")
         else:
             print("  [v] No examples in CAASystem.edu")
 
@@ -174,7 +172,7 @@ class CodeReuseChecker:
                             "library": pattern_data["library"],
                         }
                     )
-                    print(f"  ⚠ {pattern_name.upper()}: {pattern_data['suggestion']}")
+                    print(f"  [!] {pattern_name.upper()}: {pattern_data['suggestion']}")
 
                     # Add suggested library
                     lib_name = pattern_data["library"].split()[0]
@@ -223,7 +221,7 @@ class CodeReuseChecker:
 
         if suggestions:
             for lib, reason in suggestions.items():
-                print(f"  → {lib}: {reason}")
+                print(f"  -> {lib}: {reason}")
         else:
             print("  [v] Using base libraries only")
 
@@ -273,7 +271,7 @@ class CodeReuseChecker:
             print("[FAIL] STOP: Duplicate component/interface found!")
             print("   Action: Review existing code before creating new component")
         elif severity == "WARNING":
-            print("⚠ CAUTION: Potential anti-pattern detected")
+            print("[!] CAUTION: Potential anti-pattern detected")
             print("   Action: Verify you cannot use CAA libraries instead")
         else:
             print("[v] OK: No major issues detected")
@@ -288,105 +286,11 @@ class CodeReuseChecker:
         if not output_file:
             output_file = f"reuse_check_{self.component_name}.json"
 
-        output_path = Path(__file__).parent / output_file
+        output_path = Path(output_file)
         with open(output_path, "w", encoding="utf-8") as f:
             json.dump(self.results, f, indent=2, ensure_ascii=False)
 
         print(f"\nReport saved to: {output_path}")
-
-    def log_to_evolution_system(self):
-        """Log check results to evolution system for pattern analysis"""
-        try:
-            evolution_dir = Path(__file__).parent.parent / "evolution"
-            reuse_log_path = evolution_dir / "reuse_log.json"
-
-            # Load existing log
-            if reuse_log_path.exists():
-                with open(reuse_log_path, "r", encoding="utf-8") as f:
-                    reuse_log = json.load(f)
-            else:
-                reuse_log = {
-                    "description": "Tracks code reuse checks",
-                    "version": "1.0",
-                    "checks": [],
-                    "statistics": {
-                        "total_checks": 0,
-                        "duplicates_prevented": 0,
-                        "antipatterns_caught": 0,
-                        "most_common_antipatterns": {},
-                        "reuse_rate": 0.0,
-                    },
-                    "patterns": {"frequently_requested": [], "should_be_in_docs": []},
-                }
-
-            # Create log entry
-            log_entry = {
-                "timestamp": datetime.now().isoformat(),
-                "component_name": self.component_name,
-                "interface_name": self.interface_name,
-                "result": self.results["severity"].lower(),
-                "duplicates_found": len(self.results["duplicate_components"]),
-                "antipatterns_detected": len(self.results["anti_patterns"]),
-                "suggested_libraries": self.results["suggested_libraries"],
-                "action_taken": "proceeded"
-                if self.results["severity"] == "OK"
-                else "review_required",
-                "notes": ", ".join(self.results["warnings"])
-                if self.results["warnings"]
-                else "No issues",
-            }
-
-            # Add to log
-            reuse_log["checks"].append(log_entry)
-
-            # Update statistics
-            stats = reuse_log["statistics"]
-            stats["total_checks"] = len(reuse_log["checks"])
-
-            if self.results["severity"] == "CRITICAL":
-                stats["duplicates_prevented"] += 1
-
-            if self.results["anti_patterns"]:
-                stats["antipatterns_caught"] += 1
-                for ap in self.results["anti_patterns"]:
-                    pattern_name = ap["pattern"]
-                    stats["most_common_antipatterns"][pattern_name] = (
-                        stats["most_common_antipatterns"].get(pattern_name, 0) + 1
-                    )
-
-            # Calculate reuse rate
-            if stats["total_checks"] > 0:
-                prevented = stats["duplicates_prevented"] + stats["antipatterns_caught"]
-                stats["reuse_rate"] = prevented / stats["total_checks"]
-
-            # Track frequently requested components
-            component_counts = {}
-            for check in reuse_log["checks"]:
-                comp = check["component_name"]
-                component_counts[comp] = component_counts.get(comp, 0) + 1
-
-            # Find components requested multiple times (might need docs)
-            frequent = [
-                (comp, count) for comp, count in component_counts.items() if count >= 2
-            ]
-            frequent.sort(key=lambda x: x[1], reverse=True)
-            reuse_log["patterns"]["frequently_requested"] = [
-                {"component": comp, "count": count} for comp, count in frequent[:10]
-            ]
-
-            # Save updated log
-            with open(reuse_log_path, "w", encoding="utf-8") as f:
-                json.dump(reuse_log, f, indent=2, ensure_ascii=False)
-
-            print(f"\n[Evolution] Logged to reuse tracking system")
-            print(f"  Total checks: {stats['total_checks']}")
-            print(f"  Duplicates prevented: {stats['duplicates_prevented']}")
-            print(f"  Anti-patterns caught: {stats['antipatterns_caught']}")
-            print(f"  Reuse rate: {stats['reuse_rate']:.1%}")
-
-        except Exception as e:
-            print(f"\n[Warning] Could not log to evolution system: {e}")
-            # Continue anyway - logging failure shouldn't break the tool
 
     def run(self) -> int:
         """Run all checks and return exit code"""
@@ -402,8 +306,6 @@ class CodeReuseChecker:
         self.analyze_functionality()
         self.generate_report()
 
-        # Log to evolution system
-        self.log_to_evolution_system()
 
         # Return exit code based on severity
         if self.results["severity"] == "CRITICAL":
@@ -415,6 +317,11 @@ class CodeReuseChecker:
 
 
 def main():
+    if "-h" in sys.argv[1:] or "--help" in sys.argv[1:]:
+        print("Usage: check_code_reuse.py <ComponentName> [InterfaceName] [WorkspacePath]")
+        print("Example: check_code_reuse.py Calculator ICalculator")
+        sys.exit(0)
+
     if len(sys.argv) < 2:
         print("Usage: check_code_reuse.py <ComponentName> [InterfaceName] [WorkspacePath]")
         print("Example: check_code_reuse.py Calculator ICalculator")

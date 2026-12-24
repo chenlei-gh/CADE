@@ -268,6 +268,13 @@ def _kernel_rc(result) -> int:
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
     if len(sys.argv) < 2:
         print_help()
         sys.exit(0)
