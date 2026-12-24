@@ -39,6 +39,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from utils import read_text_strict
+
 # Kernel execution telemetry — append-only JSONL, same shape as build_gate's
 # log so monthly stats can answer "where does the agent fail/rework most?"
 _KERNEL_LOG = Path(__file__).resolve().parent.parent / "cache" / "kernel_log.jsonl"
@@ -2190,8 +2192,8 @@ class Kernel:
                 f_name = f.name
                 f_rel = self._rel_or_str(f)
                 try:
-                    lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
-                except OSError:
+                    lines = read_text_strict(f).splitlines()
+                except (OSError, UnicodeDecodeError):
                     continue
 
                 file_hit_score = 0
@@ -2280,7 +2282,7 @@ class Kernel:
         if not imakefile_path or not imakefile_path.exists():
             return {}
         try:
-            content = imakefile_path.read_text(encoding="utf-8", errors="replace")
+            content = read_text_strict(imakefile_path)
         except Exception:
             return {}
 
@@ -3488,13 +3490,13 @@ class Kernel:
             ]
             for cand in candidates:
                 if cand.is_file():
-                    content = cand.read_text(encoding="utf-8", errors="replace")
+                    content = read_text_strict(cand)
                     return "disk", cand, content
             # Fallback search by module name on disk (excluding backups)
             pattern = f"**/{module}/{subfolder}/{filename}" if subfolder else f"**/{module}/{filename}"
             for found in self.workspace_root.glob(pattern):
                 if found.is_file() and ".caa_backups" not in found.parts:
-                    content = found.read_text(encoding="utf-8", errors="replace")
+                    content = read_text_strict(found)
                     return "disk", found, content
             return None, None, None
 
@@ -3994,8 +3996,8 @@ class Kernel:
                 continue
             path = skill_root / e.file
             try:
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
                 continue
             truncated = False
             if len(text) > max_chars_per_file:

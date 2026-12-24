@@ -135,6 +135,8 @@ SUITES = {
     "Template Include Guards": "test_template_include_guards.py",
     # ── Write-epoch snapshot invalidation (ActionContext TTL regression guard) ──
     "Snapshot Invalidation": "test_snapshot_invalidation.py",
+    # ── Strict GBK/UTF-8 text encoding (no silent U+FFFD replacement) ──
+    "Text Encoding": "test_text_encoding.py",
     }
 
 SKIP_SLOW = {"Int-1 Build & Run"}  # Skips CATIA start/stop in quick mode
@@ -209,6 +211,7 @@ VERIFY_STRINGS = {
     "test_workshop_application.py": "Workshop Application Tests Complete: 62/62 passed.",
     "test_template_include_guards.py": "ALL TESTS PASSED",
     "test_snapshot_invalidation.py": "ALL SNAPSHOT INVALIDATION TESTS PASSED",
+    "test_text_encoding.py": "passed",
     }
 
 

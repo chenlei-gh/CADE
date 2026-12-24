@@ -30,7 +30,7 @@ from meta_model import (
     Workbench,
     WorkspaceSnapshot,
 )
-from utils import Logger, output_json
+from utils import Logger, output_json, read_text_strict
 
 # ─── Analyzer ────────────────────────────────────────────────────
 
@@ -108,7 +108,7 @@ class WorkspaceAnalyzer:
             fw.identitycard = ic
             # Parse dependencies from IdentityCard
             try:
-                content = ic.read_text(encoding="utf-8", errors="replace")
+                content = read_text_strict(ic)
                 for line in content.split("\n"):
                     m = re.search(r'AddPrereqComponent\("([^"]+)"', line)
                     if m:
@@ -199,7 +199,7 @@ class WorkspaceAnalyzer:
         for h in mod.local_interfaces:
             name = h.stem
             try:
-                content = h.read_text(encoding="utf-8", errors="replace")
+                content = read_text_strict(h)
 
                 # CAA interface markers:
                 # 1. CATDeclareInterface — explicit interface declaration
@@ -245,7 +245,7 @@ class WorkspaceAnalyzer:
         for h in mod.local_interfaces:
             name = h.stem
             try:
-                content = h.read_text(encoding="utf-8", errors="replace")
+                content = read_text_strict(h)
                 if "CATDeclareClass" in content and not self._is_addin(name, content):
                     comp = Component(name=name, path=h, header=h, module=mod)
 
@@ -255,7 +255,7 @@ class WorkspaceAnalyzer:
                         comp.source = cpp
 
                         # Parse implements from cpp
-                        cpp_content = cpp.read_text(encoding="utf-8", errors="replace")
+                        cpp_content = read_text_strict(cpp)
                         impls = re.findall(r"CATImplementBOA\((\w+)", cpp_content)
                         for impl_name in impls:
                             # Find interface in module
@@ -274,7 +274,7 @@ class WorkspaceAnalyzer:
 
         for cpp in mod.src_dir.glob("*.cpp"):
             try:
-                content = cpp.read_text(encoding="utf-8", errors="replace")
+                content = read_text_strict(cpp)
                 # State command detection
                 if "CATStateCommand" in content and "BuildGraph" in content:
                     name = cpp.stem
@@ -336,7 +336,7 @@ class WorkspaceAnalyzer:
 
         for cpp in mod.src_dir.glob("*.cpp"):
             try:
-                content = cpp.read_text(encoding="utf-8", errors="replace")
+                content = read_text_strict(cpp)
                 if "CATDlg" in content or "CATDialog" in content:
                     name = cpp.stem
                     dlg = Dialog(name=name, path=cpp, module=mod)
@@ -356,7 +356,7 @@ class WorkspaceAnalyzer:
                 continue
             for cpp in mod.src_dir.glob("*.cpp"):
                 try:
-                    content = cpp.read_text(encoding="utf-8", errors="replace")
+                    content = read_text_strict(cpp)
                     # Root workbench patterns:
                     # - CATIWorkbench / CreateWorkbench (legacy)
                     # - CATCmdWorkbench (modern template)
@@ -467,9 +467,7 @@ class WorkspaceAnalyzer:
                 for wb in fw.workbenches:
                     if wb.addin_source and wb.addin_source.exists():
                         try:
-                            addin_content = wb.addin_source.read_text(
-                                encoding="utf-8", errors="replace"
-                            )
+                            addin_content = read_text_strict(wb.addin_source)
                             for cmd in mod.commands:
                                 if cmd.name in addin_content:
                                     wb.add_command(cmd)

@@ -186,7 +186,7 @@ class TemplateGenerator:
         if not src.exists():
             return self._error("Template Framework.edu.dico not found")
         dst = out / f"{fw}.dico"
-        content = src.read_text(encoding="utf-8", errors="replace")
+        content = src.read_text(encoding="utf-8")
         content = self._replace(content, name, fw, mod)
         dst.write_text(content, encoding="utf-8")
         self.logger.write(f"Generated: {dst}")
@@ -214,7 +214,7 @@ class TemplateGenerator:
                 out_file = out / rel_str
                 out_file.parent.mkdir(parents=True, exist_ok=True)
 
-                content = tf.read_text(encoding="utf-8", errors="replace")
+                content = tf.read_text(encoding="utf-8")
                 # Merge extra replacements + interface override into unified render
                 extra_kwargs = dict(extra)
                 if iface:
@@ -239,7 +239,7 @@ class TemplateGenerator:
                 found = True
                 ext = src.suffix
                 out_file = out / f"{name}{ext}"
-                content = src.read_text(encoding="utf-8", errors="replace")
+                content = src.read_text(encoding="utf-8")
                 content = self._replace(content, name, fw, mod, **(extra_repl or {}))
                 out_file.write_text(content, encoding="utf-8")
                 generated.append(str(out_file))
@@ -319,7 +319,7 @@ class TemplateGenerator:
         # 1. Try as exact root template file
         src = self.templates_dir / template_ref
         if src.is_file():
-            content = src.read_text(encoding="utf-8", errors="replace")
+            content = src.read_text(encoding="utf-8")
             return self._replace(content, name, fw, mod, **kwargs)
 
         # 2. Try as directory — find the primary source file
@@ -346,7 +346,7 @@ class TemplateGenerator:
                 ),
             )
             if candidates:
-                content = candidates[0].read_text(encoding="utf-8", errors="replace")
+                content = candidates[0].read_text(encoding="utf-8")
                 return self._replace(content, name, fw, mod, **kwargs)
 
         # 3. Special aliases for root-level single-file templates
@@ -354,7 +354,7 @@ class TemplateGenerator:
         if template_ref in _ALIASES:
             src = self.templates_dir / _ALIASES[template_ref]
             if src.is_file():
-                content = src.read_text(encoding="utf-8", errors="replace")
+                content = src.read_text(encoding="utf-8")
                 return self._replace(content, name, fw, mod, **kwargs)
 
         raise FileNotFoundError(f"Template not found: {template_ref}")

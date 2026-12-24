@@ -30,6 +30,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
+from utils import read_text_strict
+
 
 # ─── Results ────────────────────────────────────────────────────────
 
@@ -279,15 +281,15 @@ class CodeVerifier:
     # ─── File-level checks (reads files) ────────────────────────
 
     def _check_cpp_file(self, filepath: Path):
-        content = filepath.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(filepath)
         self._check_cpp_content(filepath, content)
 
     def _check_h_file(self, filepath: Path):
-        content = filepath.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(filepath)
         self._check_h_content(filepath, content)
 
     def _check_interface_h(self, filepath: Path):
-        content = filepath.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(filepath)
         self._check_interface_h_content(filepath, content)
 
     # ─── Content-level checks ───────────────────────────────────
@@ -431,7 +433,7 @@ class CodeVerifier:
         self._check_cpp_content(path, content)
 
     def _check_imakefile(self, filepath: Path):
-        content = filepath.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(filepath)
         self._check_imakefile_content(filepath, content)
 
     def _check_imakefile_content(self, path: Path, content: str):
@@ -468,7 +470,7 @@ class CodeVerifier:
                               "Ensure the file exists or remove from SOURCES")
 
     def _check_nls(self, filepath: Path):
-        content = filepath.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(filepath)
         self._check_nls_content(filepath, content)
 
     def _check_nls_content(self, path: Path, content: str):
@@ -486,7 +488,7 @@ class CodeVerifier:
                       'Add: MyCmd.Tip = "Description";')
 
     def _check_dictionary(self, filepath: Path):
-        content = filepath.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(filepath)
         self._check_dictionary_content(filepath, content)
 
     def _check_dictionary_content(self, path: Path, content: str):

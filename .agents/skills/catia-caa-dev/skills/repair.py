@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from changeset import ChangeSet, Patch
+from utils import read_text_strict
 
 
 # ─── RepairState ──────────────────────────────────────────────────
@@ -482,7 +483,7 @@ class RepairLoop:
 
         elif action_name == "append_line":
             if file_path.exists() and line:
-                content = file_path.read_text(encoding="utf-8", errors="replace")
+                content = read_text_strict(file_path)
                 if line not in content:
                     cs.add_patch(Patch(
                         file=file_path,
@@ -493,7 +494,7 @@ class RepairLoop:
 
         elif action_name == "insert_line":
             if file_path.exists() and after_line and line:
-                content = file_path.read_text(encoding="utf-8", errors="replace")
+                content = read_text_strict(file_path)
                 if after_line in content and line not in content:
                     cs.add_patch(Patch(
                         file=file_path,
@@ -506,7 +507,7 @@ class RepairLoop:
             if file_path.exists():
                 delete_target = fix_plan.get("delete_target", "")
                 if delete_target:
-                    content = file_path.read_text(encoding="utf-8", errors="replace")
+                    content = read_text_strict(file_path)
                     lines = content.split("\n")
                     for i, ln in enumerate(lines, start=1):
                         if delete_target in ln:

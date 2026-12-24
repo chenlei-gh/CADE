@@ -132,9 +132,12 @@ def gc_stale_buckets(bucket_root: Path) -> int:
         return 0
 
 
+_SIMPLIFIED_CHINESE_DIRS = ("simplified_chinese", "chinese")
+
+
 def is_simplified_chinese_path(path: Path) -> bool:
-    """Return True if any path component is 'Simplified_Chinese' (case-insensitive)."""
-    return any(part.lower() == "simplified_chinese" for part in Path(path).parts)
+    """Return True if any path component is 'Simplified_Chinese' or legacy 'Chinese' (case-insensitive)."""
+    return any(part.lower() in _SIMPLIFIED_CHINESE_DIRS for part in Path(path).parts)
 
 
 def text_encoding_for(path: Path) -> str:

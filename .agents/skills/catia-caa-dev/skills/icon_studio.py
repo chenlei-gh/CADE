@@ -1696,10 +1696,13 @@ class UniversalIconStudio:
             return ref is not None and ref.lower() in own_refs
 
         if rsc_dir.exists():
+            from utils import read_text_with_encoding
             for rsc_file in sorted(rsc_dir.glob("*.CATRsc")):
                 try:
-                    content = rsc_file.read_text(encoding="utf-8", errors="replace")
-                except OSError as exc:
+                    raw_rsc = rsc_file.read_bytes()
+                    rsc_nl = "\r\n" if b"\r\n" in raw_rsc else "\n"
+                    content, rsc_enc = read_text_with_encoding(rsc_file)
+                except (OSError, UnicodeDecodeError) as exc:
                     rsc_skipped.append(f"{rsc_file.name}: unreadable ({exc})")
                     continue
 
@@ -1731,9 +1734,10 @@ class UniversalIconStudio:
                 updated_content = "\n".join(new_lines) + "\n"
                 if touched and updated_content != content:
                     try:
-                        rsc_file.write_text(updated_content, encoding="utf-8")
+                        out_text = updated_content.replace("\n", rsc_nl) if rsc_nl != "\n" else updated_content
+                        rsc_file.write_bytes(out_text.encode(rsc_enc, errors="strict"))
                         rsc_updated.append(rsc_file.name)
-                    except OSError as exc:
+                    except (OSError, UnicodeEncodeError) as exc:
                         rsc_skipped.append(f"{rsc_file.name}: unwritable ({exc})")
 
         return {

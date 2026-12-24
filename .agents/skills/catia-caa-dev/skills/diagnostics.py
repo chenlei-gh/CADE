@@ -288,7 +288,7 @@ class DiagnosticsEngine:
                 # Check LINK_WITH entries: framework name vs module name
                 if hm:
                     try:
-                        content = imake.read_text(encoding="utf-8", errors="replace")
+                        content = read_text_strict(imake)
                     except OSError:
                         continue
                     for m in re.finditer(r'LINK_WITH\s*[=+]?\s*(.+)', content):
@@ -356,7 +356,7 @@ class DiagnosticsEngine:
             ic_path = fw.identitycard_path()
             if ic_path.exists():
                 try:
-                    ic_content = ic_path.read_text(encoding="utf-8", errors="replace")
+                    ic_content = read_text_strict(ic_path)
                     for m in re.finditer(r'<prerequisite\s+name="([^"]+)"', ic_content):
                         prereqs.add(m.group(1))
                     # Also parse AddPrereqComponent (IdentityCard.h style)
@@ -377,7 +377,7 @@ class DiagnosticsEngine:
                         if not path.is_file() or path.suffix.lower() not in (".h", ".cpp"):
                             continue
                         try:
-                            content = path.read_text(encoding="utf-8", errors="replace")
+                            content = read_text_strict(path)
                         except OSError:
                             continue
                         for m in re.finditer(r'#include\s+[<"]([^>"/]+\.h)[>"]', content):
@@ -581,7 +581,7 @@ class DiagnosticsEngine:
                     for path in source_dir.rglob("*"):
                         if not path.is_file() or path.suffix.lower() not in (".h", ".cpp"):
                             continue
-                        content = path.read_text(encoding="utf-8", errors="replace")
+                        content = read_text_strict(path)
                         for marker, problem, reason in invalid_patterns:
                             if marker in content:
                                 self.diagnostics.append(

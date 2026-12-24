@@ -10,6 +10,7 @@ from typing import Dict, List, Optional
 
 from actions import ActionContext
 from changeset import ChangeSet
+from utils import read_text_strict
 
 from .helpers import validate_module
 
@@ -481,8 +482,8 @@ def create_extension(
     link_contract_state = "NO_IMAKEFILE"
     imake_path = mod.imakefile_path()
     imake_old = None
-    if imake_path.exists():
-        raw_imake = imake_path.read_text(encoding="utf-8", errors="replace")
+    if isinstance(imake_path, Path) and imake_path.exists():
+        raw_imake = read_text_strict(imake_path)
         # Only a real file body can be patched; a non-str here would mean the
         # snapshot handed back a placeholder, and rewriting it would corrupt
         # the Imakefile.
@@ -499,7 +500,7 @@ def create_extension(
     dico_path = fw.dictionary_path()
     entry = rendered["dictionary_line"]
     if isinstance(dico_path, Path) and dico_path.exists():
-        old = dico_path.read_text(encoding="utf-8", errors="replace")
+        old = read_text_strict(dico_path)
         if entry.strip() not in old.splitlines():
             stripped = old.rstrip()
             master_cs.add_modify(dico_path, (stripped + "\n" if stripped else "") + entry)
@@ -517,7 +518,7 @@ def create_extension(
         candidate = fw.identitycard_path()
         if isinstance(candidate, Path) and candidate.exists():
             identity_path = candidate
-            identity_old = candidate.read_text(encoding="utf-8", errors="replace")
+            identity_old = read_text_strict(candidate)
             identity_new = _add_prerequisites(
                 identity_old, tuple(rendered["required_frameworks"])
             )

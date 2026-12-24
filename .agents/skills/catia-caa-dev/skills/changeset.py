@@ -151,7 +151,7 @@ class ChangeSet:
             raise FileNotFoundError(
                 f"Template not found: {tpl.as_posix()}.{hint}"
             )
-        content = tpl.read_text(encoding="utf-8", errors="replace")
+        content = tpl.read_text(encoding="utf-8")
         if replacements:
             content = render_template(content, replacements)
         self.add_create(path, content)
@@ -541,9 +541,10 @@ class ChangeSet:
                     # cannot create an empty file here.
                     pass
                 else:
-                    enc = _text_encoding_for(p)
-                    # GBK cannot encode emoji like ⚠ — replace rather than fail
-                    p.write_text(content, encoding=enc, errors=("replace" if enc == "gbk" else "strict"), newline="\r\n")
+                    # Pre-encode strictly before opening the file so an unencodable
+                    # character (e.g. emoji in Simplified_Chinese/*.CATNls) fails
+                    # without truncating or writing partial bytes.
+                    p.write_bytes(self._expected_text_bytes(p, content))
                 applied_created.append(path_str)
                 result["created"].append(path_str)
 
@@ -556,8 +557,7 @@ class ChangeSet:
             # 5. Modify files
             for path_str, content in self.modified.items():
                 mp = Path(path_str)
-                menc = _text_encoding_for(mp)
-                mp.write_text(content, encoding=menc, errors=("replace" if menc == "gbk" else "strict"), newline="\r\n")
+                mp.write_bytes(self._expected_text_bytes(mp, content))
                 applied_modified.append(path_str)
                 result["modified"].append(path_str)
 
@@ -602,8 +602,7 @@ class ChangeSet:
     def _expected_text_bytes(self, path: Path, content: str) -> bytes:
         """Bytes apply() emits for text. Must match the writer exactly."""
         enc = _text_encoding_for(path)
-        errors = "replace" if enc == "gbk" else "strict"
-        return content.encode(enc, errors=errors).replace(b"\n", b"\r\n").replace(
+        return content.encode(enc, errors="strict").replace(b"\n", b"\r\n").replace(
             b"\r\r\n", b"\r\n"
         )
 
@@ -917,12 +916,8 @@ class ChangeSet:
             if patch.line_start is not None and patch.line_end is not None:
                 del lines[patch.line_start - 1 : patch.line_end]
 
-        enc = _text_encoding_for(patch.file)
-        patch.file.write_text(
-            "\n".join(lines),
-            encoding=enc,
-            errors=("replace" if enc == "gbk" else "strict"),
-            newline="\r\n",
+        patch.file.write_bytes(
+            self._expected_text_bytes(patch.file, "\n".join(lines))
         )
 
     # ── Serialization ──────────────────────────────────────────────

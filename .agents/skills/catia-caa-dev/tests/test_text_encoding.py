@@ -61,9 +61,21 @@ def main():
         sc_path = tmp_root / "Fw" / "CNext" / "resources" / "msgcatalog" / "Simplified_Chinese" / "Test.CATNls"
         en_path = tmp_root / "Fw" / "CNext" / "resources" / "msgcatalog" / "Test.CATNls"
         ck("is_simplified_chinese_path detects Simplified_Chinese", is_simplified_chinese_path(sc_path))
+        legacy_zh_path = tmp_root / "Fw" / "CNext" / "resources" / "msgcatalog" / "Chinese" / "Test.CATNls"
+        ck("is_simplified_chinese_path detects legacy Chinese dir", is_simplified_chinese_path(legacy_zh_path))
+        ck("text_encoding_for returns gbk for legacy Chinese dir", text_encoding_for(legacy_zh_path) == "gbk")
         ck("is_simplified_chinese_path rejects non-Simplified_Chinese", not is_simplified_chinese_path(en_path))
         ck("text_encoding_for returns gbk for Simplified_Chinese", text_encoding_for(sc_path) == "gbk")
         ck("text_encoding_for returns utf-8 otherwise", text_encoding_for(en_path) == "utf-8")
+
+        wb_tpl = SKILL_ROOT / "templates" / "workbench" / "resources" / "Simplified_Chinese" / "Workbench.CATNls"
+        wb_tpl_text = wb_tpl.read_text(encoding="utf-8")
+        try:
+            wb_tpl_text.encode("gbk", errors="strict")
+            wb_tpl_ok = True
+        except UnicodeEncodeError:
+            wb_tpl_ok = False
+        ck("Workbench.CATNls template encodes strictly as GBK", wb_tpl_ok)
 
         gbk_text = 'Title = "装配爆炸";\r\nHelp = "执行爆炸视图";\r\n'
         gbk_bytes = gbk_text.encode("gbk")
@@ -354,6 +366,92 @@ def main():
         ck(
             "actions._queue_nls reads existing GBK without mojibake",
             "已有中文" in queued_text and "追加中文" in queued_text and "\ufffd" not in queued_text,
+        )
+
+        # ── cmd_edit_logic pre-edit baseline & postcondition failure gate ──
+        el_rel = "DemoFw/CNext/resources/msgcatalog/Simplified_Chinese/EditLogicCheck.CATNls"
+        el_target = ws / el_rel
+        el_target.parent.mkdir(parents=True, exist_ok=True)
+        el_target.write_bytes('Orig.Title = "原始中文";\r\n'.encode("gbk"))
+        el_content = ws / "el_update.CATNls"
+        el_content.write_bytes('Orig.Title = "更新中文";\r\n'.encode("gbk"))
+
+        el_buf = io.StringIO()
+        el_args = [
+            "--file", el_rel,
+            "--reason", "baseline check",
+            "--content-file", str(el_content),
+            "--workspace", str(ws),
+        ]
+        with redirect_stdout(el_buf):
+            el_rc = cade.cmd_edit_logic(el_args)
+        el_payload = json.loads(el_buf.getvalue())
+        el_prov = el_payload.get("provenance") or {}
+        ck(
+            "cade.cmd_edit_logic records pre-edit baseline (classified as modified)",
+            el_rc == 0
+            and el_payload.get("status") == "applied"
+            and el_prov.get("actual_changes", {}).get(el_rel) == "modified",
+            detail=f"rc={el_rc}, actual={el_prov.get('actual_changes')}",
+        )
+
+        # Postcondition failure must return non-zero and must NOT write an intent file
+        fail_ws = Path(tempfile.mkdtemp(prefix="cade_el_fail_"))
+        try:
+            fail_rel = "DemoFw/CNext/resources/msgcatalog/Simplified_Chinese/FailCheck.CATNls"
+            fail_target = fail_ws / fail_rel
+            fail_target.parent.mkdir(parents=True, exist_ok=True)
+            fail_target.write_bytes('Keep.Title = "保持中文";\r\n'.encode("gbk"))
+            fail_content = fail_ws / "fail_update.CATNls"
+            fail_content.write_bytes('Keep.Title = "新中文";\r\n'.encode("gbk"))
+
+            orig_apply = ChangeSet.apply
+
+            def _fake_apply(self, *args, **kwargs):
+                return {
+                    "status": "applied",
+                    "rollback_id": "rb_fake_fail",
+                    "verification": {"status": "failed", "reason": "simulated"},
+                }
+
+            ChangeSet.apply = _fake_apply
+            try:
+                fail_buf = io.StringIO()
+                fail_args = [
+                    "--file", fail_rel,
+                    "--reason", "postcondition fail gate",
+                    "--content-file", str(fail_content),
+                    "--workspace", str(fail_ws),
+                ]
+                with redirect_stdout(fail_buf):
+                    fail_rc = cade.cmd_edit_logic(fail_args)
+            finally:
+                ChangeSet.apply = orig_apply
+            fail_payload = json.loads(fail_buf.getvalue())
+            intent_dir = fail_ws / ".cade" / "intent"
+            intent_files = list(intent_dir.glob("*.json")) if intent_dir.exists() else []
+            ck(
+                "cade.cmd_edit_logic blocks on verification failure without writing intent",
+                fail_rc == 1
+                and fail_payload.get("status") == "error"
+                and "postcondition" in fail_payload.get("message", "")
+                and len(intent_files) == 0,
+                detail=f"rc={fail_rc}, payload={fail_payload}, intents={intent_files}",
+            )
+        finally:
+            shutil.rmtree(fail_ws, ignore_errors=True)
+
+        # ChangeSet must reject unencodable GBK chars (e.g. emoji) without replacing with '?' or truncating target
+        emoji_target = ws / "DemoFw/CNext/resources/msgcatalog/Simplified_Chinese/EmojiCheck.CATNls"
+        emoji_orig = 'Keep.Title = "保留中文";\r\n'.encode("gbk")
+        emoji_target.write_bytes(emoji_orig)
+        cs_emoji = ChangeSet(action="emoji_reject_test", description="reject emoji in gbk")
+        cs_emoji.add_modify(str(emoji_target), 'Keep.Title = "⚠ 不允许替换";\n')
+        res_emoji = cs_emoji.apply(workspace_root=ws)
+        ck(
+            "ChangeSet.apply rejects unencodable GBK char without replacing or truncating",
+            res_emoji.get("status") != "applied" and emoji_target.read_bytes() == emoji_orig,
+            detail=f"status={res_emoji.get('status')}, bytes={emoji_target.read_bytes()!r}",
         )
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)

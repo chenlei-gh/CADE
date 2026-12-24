@@ -27,6 +27,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills"))
+from utils import read_text_strict
+
 # Matches SetTitle("...") with a string literal (not a variable / NLS key expr)
 SET_TITLE_RE = re.compile(r'SetTitle\s*\(\s*(?:CATUnicodeString\s*\(\s*)?"([^"]+)"')
 # Lines that are commented out should not be flagged
@@ -75,8 +78,8 @@ def scan_workspace(ws: Path) -> dict:
             continue
         for cpp in src.glob("*.cpp"):
             try:
-                text = cpp.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+                text = read_text_strict(cpp)
+            except (OSError, UnicodeDecodeError):
                 continue
             if "CATDlg" not in text:
                 continue

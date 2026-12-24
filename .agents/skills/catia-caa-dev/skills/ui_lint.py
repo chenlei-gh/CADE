@@ -146,8 +146,9 @@ class UILinter:
     def lint_file(self, path: Path) -> List[UIFinding]:
         """Lint a single .cpp/.h file. Returns findings (may be empty)."""
         try:
-            content = Path(path).read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            from utils import read_text_strict
+            content = read_text_strict(Path(path))
+        except (OSError, UnicodeDecodeError):
             return []
         return self.lint_source(str(path), content)
 

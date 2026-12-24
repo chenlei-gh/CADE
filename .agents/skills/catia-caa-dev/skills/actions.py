@@ -340,7 +340,7 @@ def _queue_rsc(cs: ChangeSet, path: Path, content: str, source: str):
     elif key in cs.modified:
         base, write = cs.modified[key], cs.add_modify
     elif path.exists():
-        base = path.read_text(encoding="utf-8", errors="replace")
+        base = read_text_strict(path)
         write = cs.add_modify
     else:
         base, write = "", cs.add_create
@@ -663,7 +663,7 @@ def create_command(
         # skipped, otherwise re-generating the same command inserts duplicate
         # MacDeclareHeader/registration lines and breaks compilation (C2011).
         cpp_base = module.replace(".m", "")
-        addin_text = addin_cpp.read_text(encoding="utf-8", errors="replace")
+        addin_text = read_text_strict(addin_cpp)
         # 4a. Add MacDeclareHeader
         if f"MacDeclareHeader({name}Hdr);" not in addin_text:
             cs.add_patch(Patch(
@@ -688,7 +688,7 @@ def create_command(
 
     # --- 5. Ensure Imakefile has WIZARD_LINK_MODULES (append, don't overwrite) ---
     if mod.imakefile_path().exists():
-        old = mod.imakefile_path().read_text(encoding="utf-8", errors="replace")
+        old = read_text_strict(mod.imakefile_path())
         if "WIZARD_LINK_MODULES" not in old:
             if "LINK_WITH" not in old:
                 cs.add_patch(Patch(
@@ -730,7 +730,7 @@ def create_command(
         # Directory created in ChangeSet.apply() — no premature writes (P0-004 fix)
         entry = f"{addin_name} CATIAfrGeneralWksAddin lib{module_base}\n"
         if dico_file.exists():
-            old = dico_file.read_text(encoding="utf-8", errors="replace")
+            old = read_text_strict(dico_file)
             if addin_name not in old:
                 stripped = old.rstrip()
                 cs.add_modify(dico_file, (stripped + "\n" if stripped else "") + entry)
@@ -739,7 +739,7 @@ def create_command(
         # Also write to Runtime View location so CATIA finds it after mkCreateRuntimeView
         rv_dico = ctx.workspace_root / "win_b64" / "code" / "dictionary" / dico_file.name
         if rv_dico.exists():
-            old_rv = rv_dico.read_text(encoding="utf-8", errors="replace")
+            old_rv = read_text_strict(rv_dico)
             if addin_name not in old_rv:
                 cs.add_modify(rv_dico, old_rv.rstrip() + "\n" + entry)
         else:
@@ -751,7 +751,7 @@ def create_command(
         ic_h = fw.path / "IdentityCard" / "IdentityCard.h"
         ui_prereqs = ["System", "ApplicationFrame", "DialogEngine", "Dialog"]
         if ic_xml.exists():
-            ic_text = ic_xml.read_text(encoding="utf-8", errors="replace")
+            ic_text = read_text_strict(ic_xml)
             missing = [p for p in ui_prereqs if not re.search(rf'<prerequisite\s+name="{p}"', ic_text)]
             if missing:
                 nl = "\r\n" if "\r\n" in ic_text else "\n"
@@ -769,7 +769,7 @@ def create_command(
                     new_text = ic_text.rstrip() + nl + nl.join(injections) + nl
                 cs.add_modify(ic_xml, new_text)
         elif ic_h.exists():
-            ic_text = ic_h.read_text(encoding="utf-8", errors="replace")
+            ic_text = read_text_strict(ic_h)
             missing = [p for p in ui_prereqs if not re.search(rf'AddPrereqComponent\("{p}"', ic_text)]
             if missing:
                 nl = "\r\n" if "\r\n" in ic_text else "\n"
@@ -808,7 +808,7 @@ def create_command(
         # NLS — use tooltip param if provided
         if tpl_nls.exists():
             nls_title = tooltip if tooltip else name
-            nls_content = render_template(tpl_nls.read_text(encoding="utf-8", errors="replace"), {
+            nls_content = render_template(tpl_nls.read_text(encoding="utf-8"), {
                 "CommandClassName": name,
                 "CommandHeaderName": name,
                 "CommandTitle": nls_title,
@@ -834,7 +834,7 @@ def create_command(
         if tpl_nls_zh.exists():
             nls_title = tooltip if tooltip else name
             nls_content_zh = render_template(
-                tpl_nls_zh.read_text(encoding="utf-8", errors="replace"),
+                tpl_nls_zh.read_text(encoding="utf-8"),
                 {
                     "CommandClassName": name,
                     "CommandHeaderName": name,
@@ -883,7 +883,7 @@ def create_command(
                 f'{name}Hdr.{module_base}.{name}.Icon.Large  = "{icon_ref}_32";\n'
             )
             if rsc_file.exists():
-                old = rsc_file.read_text(encoding="utf-8", errors="replace")
+                old = read_text_strict(rsc_file)
                 if name not in old:
                     cs.add_modify(rsc_file, old.rstrip() + "\n" + rsc_content)
             else:
@@ -1207,12 +1207,12 @@ def create_dialog(
         )
         if tpl_nls_en.exists():
             content_en = render_template(
-                tpl_nls_en.read_text(encoding="utf-8", errors="replace"), replacements
+                tpl_nls_en.read_text(encoding="utf-8"), replacements
             )
             _queue_nls(cs, msg_dir / f"{fw_base}.CATNls", content_en, f"dialog:{name}")
         if tpl_nls_zh.exists():
             content_zh = render_template(
-                tpl_nls_zh.read_text(encoding="utf-8", errors="replace"), replacements
+                tpl_nls_zh.read_text(encoding="utf-8"), replacements
             )
             _queue_nls(
                 cs,
@@ -1368,7 +1368,7 @@ def inspect_workbench_registration(
     elif cs is not None and addin_str in cs.created:
         old_content = cs.created[addin_str]
     elif addin_source.exists():
-        old_content = addin_source.read_text(encoding="utf-8", errors="replace")
+        old_content = read_text_strict(addin_source)
 
     if old_content is None:
         return {"status": "error", "error": f"Workbench '{workbench_name}' Addin source not found: {addin_source}"}
@@ -2169,7 +2169,7 @@ def inspect_toolbar_mount(
     elif cs is not None and addin_str in cs.created:
         old_content = cs.created[addin_str]
     elif addin_source.exists():
-        old_content = addin_source.read_text(encoding="utf-8", errors="replace")
+        old_content = read_text_strict(addin_source)
 
     if old_content is None:
         return {"status": "error", "error": f"Workbench '{workbench_name}' Addin source not found: {addin_source}", "plan": None}
@@ -2464,7 +2464,7 @@ def inspect_delete_command(
         elif cs is not None and addin_str in cs.created:
             content = cs.created[addin_str]
         elif addin_source.exists():
-            content = addin_source.read_text(encoding="utf-8", errors="replace")
+            content = read_text_strict(addin_source)
         if content is None:
             continue
 
@@ -2732,7 +2732,7 @@ def inspect_delete_command(
                 })
         rsc_path = fw.cnext_dir() / "resources" / "msgcatalog" / f"{matched_hdr_cls}.CATRsc"
         if rsc_path.exists():
-            rsc_text = rsc_path.read_text(encoding="utf-8", errors="replace")
+            rsc_text = read_text_strict(rsc_path)
             if f"{matched_hdr_cls}.{matched_hdr_id}" in rsc_text or matched_hdr_id in rsc_text:
                 orphan_resources.append({
                     "type": "rsc",
@@ -2984,7 +2984,7 @@ def delete_command(
     elif addin_source_str in master_cs.created:
         content = master_cs.created[addin_source_str]
     else:
-        content = addin_source.read_text(encoding="utf-8", errors="replace")
+        content = read_text_strict(addin_source)
 
     header_stmt = plan.get("header_statement")
     if header_stmt:
@@ -3014,7 +3014,7 @@ def delete_command(
             elif str(imk_p) in master_cs.created:
                 old_imk = master_cs.created[str(imk_p)]
             else:
-                old_imk = imk_p.read_text(encoding="utf-8", errors="replace")
+                old_imk = read_text_strict(imk_p)
 
             c_name = plan.get("class_name") or name
             new_imk = _clean_imakefile_content(old_imk, name, c_name)
@@ -3558,7 +3558,7 @@ def inspect_rename_command(
                 })
         rsc_path = fw.cnext_dir() / "resources" / "msgcatalog" / f"{matched_hdr_cls}.CATRsc"
         if rsc_path.exists():
-            rsc_text = rsc_path.read_text(encoding="utf-8", errors="replace")
+            rsc_text = read_text_strict(rsc_path)
             if f"{matched_hdr_cls}.{matched_hdr_id}" in rsc_text or matched_hdr_id in rsc_text:
                 affected_resources.append({
                     "type": "rsc",
@@ -4544,7 +4544,7 @@ def inspect_delete_workbench(
 
     addin_class = f"{target_wb.name}Addin"
     if target_wb.addin_source and target_wb.addin_source.exists():
-        src_text = target_wb.addin_source.read_text(encoding="utf-8", errors="replace")
+        src_text = read_text_strict(target_wb.addin_source)
         m_cls = re.search(r'CATImplementClass\s*\(\s*(\w+)', src_text)
         if m_cls:
             addin_class = m_cls.group(1)
@@ -4668,7 +4668,7 @@ def inspect_delete_workbench(
                     if other_rsc.resolve() == rsc_file.resolve():
                         continue
                     scanned_files_set.add(str(other_rsc))
-                    rsc_content = other_rsc.read_text(encoding="utf-8", errors="replace")
+                    rsc_content = read_text_strict(other_rsc)
                     if icon_name in rsc_content:
                         is_icon_shared = True
                         sharing_referrers.append(str(other_rsc))
@@ -4695,7 +4695,7 @@ def inspect_delete_workbench(
     # ── Gate 5: Mounted commands extraction and ownership isolation (DETACH_ONLY) ──
     command_relations = []
     if addin_cpp.exists():
-        cpp_text = addin_cpp.read_text(encoding="utf-8", errors="replace")
+        cpp_text = read_text_strict(addin_cpp)
         cc_scope = _extract_create_commands_scope(cpp_text)
         if cc_scope:
             cc_body = cc_scope[0]
@@ -4714,7 +4714,7 @@ def inspect_delete_workbench(
                         wb_src = other_wb.addin_source or other_wb.path
                         if wb_src and wb_src.exists():
                             scanned_files_set.add(str(wb_src))
-                            other_code = wb_src.read_text(encoding="utf-8", errors="replace")
+                            other_code = read_text_strict(wb_src)
                             if f'"{hdr_id}"' in other_code:
                                 is_shared_cmd = True
                                 if other_wb.name not in ext_referrers:
@@ -5082,8 +5082,20 @@ def verify_workbench_detach_plan(plan: Dict[str, Any]) -> Tuple[bool, Optional[s
             return False, f"Registration site file does not exist: {site_path}"
         header_stmt = reg_site.get("header_statement", "")
         if header_stmt:
-            file_text = site_path.read_text(encoding="utf-8", errors="replace")
-            if header_stmt not in file_text:
+            try:
+                file_text = read_text_strict(site_path)
+                found = header_stmt in file_text
+            except UnicodeDecodeError:
+                # Defer strict decoding failure to detach_command Gate 4 (SOURCE_ENCODING_ERROR);
+                # check statement presence on raw bytes without lossy replacement.
+                raw_site = site_path.read_bytes()
+                stmt_bytes_candidates = [header_stmt.encode("utf-8")]
+                try:
+                    stmt_bytes_candidates.append(header_stmt.encode("gbk"))
+                except UnicodeEncodeError:
+                    pass
+                found = any(cand in raw_site for cand in stmt_bytes_candidates)
+            if not found:
                 return False, f"Header registration statement no longer found in {site_path}: {header_stmt}"
 
     return True, None

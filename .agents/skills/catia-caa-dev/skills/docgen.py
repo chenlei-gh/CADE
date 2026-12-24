@@ -28,6 +28,7 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).parent))
 
 from actions import ActionContext
+from utils import read_text_strict
 
 
 def generate_all(workspace_path: str, output_dir: Optional[str] = None) -> dict:
@@ -216,7 +217,7 @@ def _generate_module_inventory(snapshot) -> str:
             if mod.imakefile and mod.imakefile.exists():
                 lines += ["### Build Configuration", "", "```makefile"]
                 lines.append(
-                    mod.imakefile.read_text(encoding="utf-8", errors="replace")[:500]
+                    read_text_strict(mod.imakefile)[:500]
                 )
                 lines += ["```", ""]
 
@@ -284,14 +285,14 @@ def _generate_build_summary(snapshot) -> str:
         ic = fw.identitycard_path()
         if ic.exists():
             lines += ["### IdentityCard", "", "```cpp"]
-            lines.append(ic.read_text(encoding="utf-8", errors="replace")[:300])
+            lines.append(read_text_strict(ic)[:300])
             lines += ["```", ""]
 
         # Dictionary
         dico = fw.dictionary_path()
         if dico.exists():
             lines += ["### Dictionary", "", "```"]
-            lines.append(dico.read_text(encoding="utf-8", errors="replace")[:500])
+            lines.append(read_text_strict(dico)[:500])
             lines += ["```", ""]
 
         # Module build configs
@@ -299,7 +300,7 @@ def _generate_build_summary(snapshot) -> str:
             imake = mod.imakefile_path()
             if imake.exists():
                 lines += [f"### {mod.name}/Imakefile.mk", "", "```makefile"]
-                lines.append(imake.read_text(encoding="utf-8", errors="replace")[:500])
+                lines.append(read_text_strict(imake)[:500])
                 lines += ["```", ""]
 
     return "\n".join(lines)

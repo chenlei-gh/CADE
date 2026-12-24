@@ -1165,33 +1165,49 @@ def cmd_edit_logic(args):
         }, indent=2, ensure_ascii=False))
         return 1
 
-    # 2. Build ChangeSet and apply
+    # 2. Build ChangeSet, capture pre-edit baseline, and apply
     from changeset import ChangeSet
+    from provenance_guard import (
+        extract_expected_changes_from_changeset,
+        compute_change_provenance,
+        compute_file_sha256,
+    )
     cs = ChangeSet(action="edit_logic", description=reason)
     if target.exists():
         cs.add_modify(target, new_content)
     else:
         cs.add_create(target, new_content)
+    expected = extract_expected_changes_from_changeset(cs, ws)
+    baseline = {}
+    for exp in expected:
+        p = ws / exp.path
+        if p.exists():
+            baseline[exp.path] = compute_file_sha256(p)
+
     apply_result = cs.apply(workspace_root=ws)
     if apply_result["status"] != "applied":
         print(json.dumps(apply_result, indent=2, ensure_ascii=False))
         return 1
     rollback_id = apply_result.get("rollback_id")
 
-    # 3. Provenance: register expected changes
-    from provenance_guard import (
-        extract_expected_changes_from_changeset,
-        compute_change_provenance,
-        compute_file_sha256,
-    )
-    expected = extract_expected_changes_from_changeset(cs, ws)
-    # Snapshot only the affected files (minimal, not a full workspace scan)
+    verification = apply_result.get("verification") or {}
+    if verification.get("status") not in (None, "passed"):
+        print(json.dumps({
+            "status": "error",
+            "message": "postcondition verification failed",
+            "file": file_arg,
+            "rollback_id": rollback_id,
+            "verification": verification,
+        }, indent=2, ensure_ascii=False))
+        return 1
+
+    # 3. Provenance: compare pre-edit baseline against post-edit state
     current = {}
     for exp in expected:
         p = ws / exp.path
         if p.exists():
             current[exp.path] = compute_file_sha256(p)
-    provenance = compute_change_provenance({}, current, expected)
+    provenance = compute_change_provenance(baseline, current, expected)
 
     # 4. Write intent declaration
     import sys as _sys

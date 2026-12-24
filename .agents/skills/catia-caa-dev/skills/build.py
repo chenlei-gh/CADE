@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from env import CAAEnvironment
 from parser import parse_mkmk_output
-from utils import Cache, Logger, format_duration, output_json
+from utils import Cache, Logger, format_duration, output_json, read_text_strict
 
 
 def _decode_mkmk_output(raw: bytes) -> str:
@@ -461,8 +461,8 @@ def _resolve_p3_runtime_settings(caa_env: CAAEnvironment) -> Dict[str, str]:
     settings: Dict[str, str] = {}
     for fpath in candidates:
         try:
-            content = fpath.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            content = read_text_strict(fpath)
+        except (OSError, UnicodeDecodeError):
             continue
         parsed_any = False
         for raw_line in content.splitlines():
@@ -638,8 +638,8 @@ def _extract_client_id_from_sources(fw_dir: Path, catalog_filename: str) -> Opti
 
     for sf in src_files:
         try:
-            text = sf.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            text = read_text_strict(sf)
+        except (OSError, UnicodeDecodeError):
             continue
         for m in call_re.finditer(text):
             open_paren = m.end() - 1
@@ -1535,8 +1535,8 @@ def compile_osm_catalogs(
         }
 
         try:
-            user_osm_text = osm_path.read_text(encoding="utf-8", errors="replace")
-        except OSError as e:
+            user_osm_text = read_text_strict(osm_path)
+        except (OSError, UnicodeDecodeError) as e:
             err = f"{osm_path.name}: failed to read OSM file: {e}"
             failed.append(fct_name)
             errors.append(err)
@@ -1614,7 +1614,7 @@ def compile_osm_catalogs(
                     details.append(item_info)
                     continue
 
-                base_osm_text = desc_osm_path.read_text(encoding="utf-8", errors="replace")
+                base_osm_text = read_text_strict(desc_osm_path)
                 base_parsed = _parse_osm_document(base_osm_text)
                 if not base_parsed.get("valid"):
                     err = f"{fct_name}: failed to parse described OSM from existing catalog"
@@ -1700,7 +1700,7 @@ def compile_osm_catalogs(
                     details.append(item_info)
                     continue
 
-                skel_osm_text = skel_osm_path.read_text(encoding="utf-8", errors="replace")
+                skel_osm_text = read_text_strict(skel_osm_path)
                 merged_text = _merge_osm_for_update(user_osm_text, skel_osm_text, is_fresh_create=True)
                 merged_osm_path = td / "merged_create.osm"
                 merged_osm_path.write_text(merged_text, encoding="utf-8")
@@ -1764,7 +1764,7 @@ def compile_osm_catalogs(
                 details.append(item_info)
                 continue
 
-            verified_parsed = _parse_osm_document(verified_osm_path.read_text(encoding="utf-8", errors="replace"))
+            verified_parsed = _parse_osm_document(read_text_strict(verified_osm_path))
             if not verified_parsed.get("valid"):
                 err = f"{fct_name}: Stage 3 failed to parse verified OSM output"
                 failed.append(fct_name)
