@@ -79,7 +79,6 @@ config.local.yaml
 
 # Build artifacts (if any)
 *.dll
-*.so
 *.dylib
 *.exe
 *.out
@@ -93,7 +92,6 @@ CADE_Docs/
 .ipynb_checkpoints
 
 # Distribution / packaging
-.Python
 *.manifest
 *.spec
 

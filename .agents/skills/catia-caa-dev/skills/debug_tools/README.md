@@ -40,6 +40,10 @@ dialog-close bug.
 | `cade_click_on_hwnd.ps1` | Brings a window to the foreground and simulates a left mouse click at coordinates relative to the window's top-left corner (`<hwnd> <relX> <relY>`). |
 | `cade_restore_and_shot.ps1` | Restores a window if minimized, brings it to the foreground, then saves a `PrintWindow` screenshot to the given PNG path (`<hwnd> <outPng>`). |
 | `cade_crop.ps1` | Crops a region from a source PNG (`<srcPng> <x> <y> <w> <h> <outPng>`) — useful for comparing a specific UI area across runs. |
+| `cade_find_pid.ps1` | Finds running `CNEXT`/`CATIA` process IDs and names (`Get-Process`). |
+| `cade_find_main_titles.ps1` | Lists all running processes with non-empty `MainWindowTitle` (useful for spotting hung/modal CATIA windows or stray dialogs). |
+| `cade_list_pid_windows.ps1` | Lists top-level windows owned by `<pid>` with hwnd, visibility, screen rect, class name, and title. |
+| `cade_check_crash_events.ps1` | Queries Windows `Application Error` event logs (`-Hours <n>` to filter recent crashes, `-MaxEvents <n>`, defaults: `0` / `5`). |
 
 ## Usage notes
 

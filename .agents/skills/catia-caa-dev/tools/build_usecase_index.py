@@ -185,16 +185,12 @@ def _scan_resources(caadoc_root: Path) -> tuple:
 
 
 def find_catia_root():
-    """CATIA_INSTALL root via CADE env config (same as build_caadoc_index)."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from skills.env import CAAEnvironment
-    env = CAAEnvironment()
-    env.load_config()
-    catia = env.config.get("CATIA_INSTALL", "")
-    if not catia:
-        return None
-    root = Path(catia)
-    return root if root.is_dir() else None
+    """CATIA_INSTALL root via CADE env config (delegates to build_caadoc_index)."""
+    tools_dir = str(Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    from build_caadoc_index import find_catia_root as _find_catia_root
+    return _find_catia_root()
 
 
 def cache_path():
