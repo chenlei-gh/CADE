@@ -292,7 +292,21 @@ def _cade_dispatch_map():
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == "main":
             for stmt in node.body:
-                if isinstance(stmt, ast.If):
+                if (
+                    isinstance(stmt, ast.Assign)
+                    and len(stmt.targets) == 1
+                    and isinstance(stmt.targets[0], ast.Name)
+                    and stmt.targets[0].id == "handlers"
+                    and isinstance(stmt.value, ast.Dict)
+                ):
+                    for k, v in zip(stmt.value.keys, stmt.value.values):
+                        if (
+                            isinstance(k, ast.Constant)
+                            and isinstance(k.value, str)
+                            and isinstance(v, ast.Name)
+                        ):
+                            mapping[k.value] = v.id
+                elif isinstance(stmt, ast.If):
                     walk_chain(stmt)
             break
     return mapping
@@ -572,15 +586,34 @@ def collect_defined_symbols():
 
 
 def collect_cli_commands():
-    """Return {cmd_string: line_no} from cade.py main() elif branches."""
+    """Return {cmd_string: line_no} from cade.py main() dispatch map or elif branches."""
     cade = SKILLS_DIR / "cade.py"
     cmds = {}
     if not cade.exists():
         return cmds
-    for i, line in enumerate(cade.read_text(encoding="utf-8").splitlines(), 1):
+    text = cade.read_text(encoding="utf-8")
+    try:
+        tree = ast.parse(text, filename=str(cade))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name == "main":
+                for stmt in node.body:
+                    if (
+                        isinstance(stmt, ast.Assign)
+                        and len(stmt.targets) == 1
+                        and isinstance(stmt.targets[0], ast.Name)
+                        and stmt.targets[0].id == "handlers"
+                        and isinstance(stmt.value, ast.Dict)
+                    ):
+                        for k in stmt.value.keys:
+                            if isinstance(k, ast.Constant) and isinstance(k.value, str):
+                                cmds[k.value] = k.lineno
+                break
+    except SyntaxError:
+        pass
+    for i, line in enumerate(text.splitlines(), 1):
         m = re.search(r'elif cmd == "(\w+)"', line)
         if m:
-            cmds[m.group(1)] = i
+            cmds.setdefault(m.group(1), i)
     return cmds
 
 

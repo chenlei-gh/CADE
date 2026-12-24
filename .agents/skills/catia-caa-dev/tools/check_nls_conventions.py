@@ -71,7 +71,7 @@ def scan_workspace(ws: Path) -> dict:
     # Heuristic: only scan .cpp files that include CATDlg headers (real dialogs),
     # skip edu samples / third-party code outside *.m/src.
     for src_dir in ws.rglob("*.m"):
-        if not src_dir.is_dir():
+        if not src_dir.is_dir() or _is_skippable(src_dir, ws):
             continue
         src = src_dir / "src"
         if not src.exists():

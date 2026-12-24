@@ -1907,6 +1907,51 @@ def _ensure_identity_cards_for_build(workspace_path: Path, logger=None) -> dict:
         return {"status": "error", "message": f"IdentityCard preparation error: {e}"}
 
 
+def _resolve_target_module_path(
+    workspace_path: Path, target_module: str
+) -> Tuple[Optional[Path], Optional[str]]:
+    """Resolve ``target_module`` under ``workspace_path`` to a unique ``.m`` dir.
+
+    Returns ``(module_path, error_message)``. When ``workspace_path`` is already
+    a ``.m`` directory, validates that it matches ``target_module``.
+    """
+    mod_dir_name = target_module if target_module.endswith(".m") else f"{target_module}.m"
+    if workspace_path.name.endswith(".m"):
+        if workspace_path.name.lower() == mod_dir_name.lower():
+            return workspace_path, None
+        return None, (
+            f"Target module '{target_module}' does not match module-scoped "
+            f"workspace '{workspace_path.name}'"
+        )
+    if workspace_path.name.endswith(".edu"):
+        candidate = workspace_path / mod_dir_name
+        if candidate.is_dir():
+            return candidate, None
+        return None, f"Target module '{target_module}' not found under framework '{workspace_path}'"
+    matches = sorted(
+        p for p in workspace_path.glob(f"*.edu/{mod_dir_name}") if p.is_dir()
+    )
+    if not matches:
+        return None, f"Target module '{target_module}' not found under workspace '{workspace_path}'"
+    if len(matches) > 1:
+        listed = ", ".join(str(p.relative_to(workspace_path)) for p in matches)
+        return None, f"Target module '{target_module}' is ambiguous across frameworks: {listed}"
+    return matches[0], None
+
+
+def _scope_mkmk_options_to_module(options: str, module_selector: str = "") -> str:
+    """Drop whole-workspace ``-a`` for module-directory ``mkmk`` execution.
+
+    On CATIA B28, passing ``<Module>.m`` as a positional argument from the
+    workspace root causes ``mkmk`` to treat it as a framework name and fail
+    with ``The specified framework [...] belongs to workspace '<no_ws>'``.
+    Single-module builds must therefore run with cwd set to the ``.m``
+    directory and without ``-a`` or a positional module argument.
+    """
+    del module_selector  # retained for signature compatibility
+    return " ".join(t for t in options.split() if t != "-a")
+
+
 def build_workspace(
     workspace_path: Path, options: str = "-u -a", timeout: int = 600,
     skip_gate: bool = False,
@@ -2001,6 +2046,25 @@ def build_workspace(
         if not health.get("can_build", True):
             return _make_error(f"Workspace validation failed: {'; '.join(health['issues'])}", stage="health_check")
 
+    # --- Resolve explicit target_module so mkmk & verify_build actually scope to it ---
+    mkmk_options = options
+    mkmk_cwd = workspace_path
+    gate_target = workspace_path
+    if target_module:
+        mod_path, mod_err = _resolve_target_module_path(workspace_path, target_module)
+        if mod_err:
+            logger.write(f"ERROR: {mod_err}")
+            return _make_error(mod_err, stage="module_resolution")
+        effective_target_module = mod_path.name
+        gate_target = mod_path
+        if not workspace_path.name.endswith(".m"):
+            mkmk_cwd = mod_path
+            mkmk_options = _scope_mkmk_options_to_module(options, mod_path.name)
+            logger.write(
+                f"Module-scoped build: target={effective_target_module}, "
+                f"cwd={mkmk_cwd}, mkmk_options='{mkmk_options}'"
+            )
+
     # --- Pre-build: check CATIA is not running (DLL lock prevention) ---
     # A running CATIA process locks .dll files, causing LNK1104 "拒绝访问".
     # This is error #5 in the S2 build-incident series — preventable.
@@ -2029,7 +2093,7 @@ def build_workspace(
     try:
         from build_gate import run_gate
         gate = run_gate(
-            workspace_path,
+            gate_target,
             skip=skip_gate,
             entrypoint=entrypoint,
             orchestrated_by_kernel=orchestrated_by_kernel,
@@ -2099,7 +2163,7 @@ def build_workspace(
 
     # --- Get Build Time command ---
     try:
-        cmd, cmd_display = caa_env.build_time_command(str(workspace_path), options)
+        cmd, cmd_display = caa_env.build_time_command(str(mkmk_cwd), mkmk_options)
         logger.write(f"Command: {cmd_display}")
     except FileNotFoundError as e:
         return _make_error(str(e), stage="command_generation")
@@ -2214,11 +2278,13 @@ def build_workspace(
             "duration": format_duration(duration),
             "duration_seconds": duration,
             "workspace": str(workspace_path),
-            "options": options,
+            "options": mkmk_options,
             "timestamp": start_time.isoformat(),
             "return_code": exit_code,
             "output": output,  # Raw mkmk output for repair loop to parse
         }
+        if mkmk_cwd != workspace_path:
+            build_result["build_cwd"] = str(mkmk_cwd)
         # Full log lives here; CLI output drops `output` and points at
         # this file instead (see slim_result_for_cli). getattr because test
         # doubles (MemoryLogger) don't model log_path.
@@ -2245,7 +2311,9 @@ def build_workspace(
         # produces this one module's DLL.
         verify_root = _resolve_workspace_root(workspace_path)
         expected_mods = []
-        if workspace_path.name.endswith(".m"):
+        if effective_target_module:
+            expected_mods.append(effective_target_module.removesuffix(".m"))
+        elif workspace_path.name.endswith(".m"):
             expected_mods.append(workspace_path.name.replace(".m", ""))
         elif workspace_path.name.endswith(".edu"):
             for mod_dir in workspace_path.iterdir():
@@ -2274,63 +2342,84 @@ def build_workspace(
         has_build_steps = "step: compilation" in output or "step: link1st" in output
         touched_for_verify = touched_mods if has_build_steps else None
 
-        verify = verify_build(
-            workspace_path,
-            expected_modules=expected_mods if expected_mods else None,
-            build_start_time=start_time,
-            touched_modules=touched_for_verify,
-        )
-        build_result["verification"] = verify
-        should_sync = True
-        if status == "success" and verify.get("ok"):
-            build_arch = (
-                caa_env.get_architecture()
-                if hasattr(caa_env, "get_architecture")
-                else "win_b64"
-            ) or "win_b64"
-            cat_res = compile_osm_catalogs(
-                workspace_path,
-                arch=build_arch,
-                client_id=catalog_client_id,
-                force=force_catalog,
+        is_dry_run = "-nobuild" in mkmk_options.split()
+        if is_dry_run:
+            verify = {
+                "ok": True,
+                "skipped": True,
+                "reason": "nobuild",
+                "issues": [],
+                "postcondition": "not_run",
+                "envelope_status": "not_run",
+                "checks": [],
+            }
+            build_result["verification"] = verify
+            build_result["dry_run"] = True
+            should_sync = False
+            _attach_build_envelope(
+                build_result,
+                "success" if status == "success" else "failed",
+                "not_run",
             )
-            if cat_res.get("status") != "no_osm":
-                build_result["catalogs"] = cat_res
-            if cat_res.get("ok"):
-                _attach_build_envelope(
-                    build_result,
-                    "success",
-                    "passed",
-                    _dll_checks(verify) + _catalog_checks(cat_res),
-                )
-                if cat_res.get("compiled"):
-                    logger.write(f"OSM catalogs compiled: {cat_res['compiled']}")
-            else:
-                should_sync = False
-                cat_errs = cat_res.get("errors") or ["OSM catalog compilation failed"]
-                build_result["status"] = "failed_verification"
-                build_result["message"] = (
-                    f"Build compiled but OSM catalog verification failed: {'; '.join(cat_errs)}"
-                )
-                _attach_build_envelope(
-                    build_result,
-                    "success",
-                    "failed",
-                    _dll_checks(verify) + _catalog_checks(cat_res),
-                )
-                logger.write(f"Catalog verification failed: {cat_errs}")
-        elif status == "success":
-            build_result["status"] = "failed_verification"
-            build_result["message"] = f"Build compiled but verification failed: {'; '.join(verify['issues'])}"
-            _attach_build_envelope(build_result, "success", "failed", _dll_checks(verify))
-            logger.write(f"Post-build: {verify['issues']}")
+            logger.write("Dry-run (-nobuild): skipping DLL verification, OSM compile, and Runtime View sync")
         else:
-            # mkmk already failed. verify_build still ran, but its DLL verdict
-            # must not be reported as the postcondition for a failed compile.
-            verify["postcondition"] = "not_run"
-            _attach_build_envelope(build_result, "failed", "not_run")
-            if verify["issues"]:
+            verify = verify_build(
+                workspace_path,
+                expected_modules=expected_mods if expected_mods else None,
+                build_start_time=start_time,
+                touched_modules=touched_for_verify,
+            )
+            build_result["verification"] = verify
+            should_sync = True
+            if status == "success" and verify.get("ok"):
+                build_arch = (
+                    caa_env.get_architecture()
+                    if hasattr(caa_env, "get_architecture")
+                    else "win_b64"
+                ) or "win_b64"
+                cat_res = compile_osm_catalogs(
+                    workspace_path,
+                    arch=build_arch,
+                    client_id=catalog_client_id,
+                    force=force_catalog,
+                )
+                if cat_res.get("status") != "no_osm":
+                    build_result["catalogs"] = cat_res
+                if cat_res.get("ok"):
+                    _attach_build_envelope(
+                        build_result,
+                        "success",
+                        "passed",
+                        _dll_checks(verify) + _catalog_checks(cat_res),
+                    )
+                    if cat_res.get("compiled"):
+                        logger.write(f"OSM catalogs compiled: {cat_res['compiled']}")
+                else:
+                    should_sync = False
+                    cat_errs = cat_res.get("errors") or ["OSM catalog compilation failed"]
+                    build_result["status"] = "failed_verification"
+                    build_result["message"] = (
+                        f"Build compiled but OSM catalog verification failed: {'; '.join(cat_errs)}"
+                    )
+                    _attach_build_envelope(
+                        build_result,
+                        "success",
+                        "failed",
+                        _dll_checks(verify) + _catalog_checks(cat_res),
+                    )
+                    logger.write(f"Catalog verification failed: {cat_errs}")
+            elif status == "success":
+                build_result["status"] = "failed_verification"
+                build_result["message"] = f"Build compiled but verification failed: {'; '.join(verify['issues'])}"
+                _attach_build_envelope(build_result, "success", "failed", _dll_checks(verify))
                 logger.write(f"Post-build: {verify['issues']}")
+            else:
+                # mkmk already failed. verify_build still ran, but its DLL verdict
+                # must not be reported as the postcondition for a failed compile.
+                verify["postcondition"] = "not_run"
+                _attach_build_envelope(build_result, "failed", "not_run")
+                if verify["issues"]:
+                    logger.write(f"Post-build: {verify['issues']}")
         # Sync framework resources to Runtime View for CNEXT visibility (P2-005 fix: all frameworks).
         # Skip sync when catalog compilation/verification fails so stale .CATfct is never published.
         if should_sync:
@@ -2584,7 +2673,12 @@ def clean_build(
     expected_changes: Optional[List[Any]] = None,
     pre_existing_dirty: Optional[List[str]] = None,
 ) -> dict:
-    """Clean then build (mkmk -a -u) — '-u' resets persistent compile options"""
+    """Rebuild resetting persistent compile options (mkmk -a -u).
+
+    Note: B28 ``mkmk`` has no documented ``-c`` clean option, so this does NOT
+    delete ``win_b64`` build artifacts; flag-wise it is equivalent to
+    ``incremental_build()`` (``-u -a``) with a longer default timeout.
+    """
     return build_workspace(
         workspace_path, "-a -u", timeout,
         entrypoint=entrypoint, orchestrated_by_kernel=orchestrated_by_kernel,

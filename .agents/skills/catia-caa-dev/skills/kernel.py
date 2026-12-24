@@ -176,6 +176,9 @@ def compute_plan_digest(plan: dict) -> str:
     return f"sha256:{hashlib.sha256(dumped).hexdigest()}"
 
 
+# NOTE: '-n' is rejected by B28 mkmk as an illegal option, and '-c' is
+# undocumented/unverified. Use '-a -nobuild' for dry-run and '-a -u' to reset
+# persistent compile options.
 ALLOWED_BUILD_OPTIONS = {
     "-u -a",
     "-a",
@@ -183,9 +186,7 @@ ALLOWED_BUILD_OPTIONS = {
     "-a -g",
     "-a -nobuild",
     "-u",
-    "-c",
     "-g",
-    "-n",
 }
 
 

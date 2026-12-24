@@ -10,10 +10,11 @@ Usage:
   cade develop <request> --preview # Generate ChangeSet but do NOT apply
                                    # (review-then-apply; makes rollback usable)
 
-  cade build [workspace]           # Incremental build (mkmk -u)
-  cade build --full [workspace]    # Full rebuild
-  cade build --clean [workspace]   # Clean + build
+  cade build [workspace]           # Incremental build (mkmk -u -a)
+  cade build --full [workspace]    # Full rebuild (mkmk -a)
+  cade build --clean [workspace]   # Rebuild resetting persistent options (mkmk -a -u)
   cade build --threads 8 [ws]      # Multi-threaded build
+  cade build [ws] --module <name>  # Module-scoped build
 
   cade dev <workspace>              # Build + Run in one command
 
@@ -25,8 +26,10 @@ Usage:
   cade batch <param.xml> --dry-run # Preflight only; do not start CATBatch
 
   cade create command <name> <module> [--dialog] [--wb name]
-  cade create feature <name> <module>
   cade create extension <name> <target> <module>
+  cade create dialog <name> <module>
+  cade create interface <name> <module>
+  # Note: `cade create feature` is unsupported (do_not_fix) — use FormFeature workflows instead.
 
   cade analyze [workspace]         # Full workspace analysis
   cade analyze --modules           # List modules
@@ -48,6 +51,11 @@ Usage:
   cade refactor rename <old> <new> --module <m>
   cade refactor move <cmd> --from <m1> --to <m2>
 
+  cade rollback [--list | --id <backup_id>]
+                                   # List or restore rollback points
+  cade snapshot [--diff | --history]
+                                   # Create or inspect workspace snapshots
+
   cade setup [workspace]           # Setup workspace environment
   cade setup --detect              # Detect CATIA installation
   cade setup --show                # Show current configuration
@@ -64,6 +72,7 @@ Usage:
   cade prereq init <framework>     # Add default prerequisites
 
 
+  cade health [workspace]          # Diagnose environment and workspace health
   cade version                     # Show version info
   cade test [--quick]              # Run test suite
 
@@ -251,6 +260,13 @@ def _print_kernel(r: dict):
         if applied: print(f"  Extras: {'; '.join(applied)}")
 
 
+def _kernel_rc(result) -> int:
+    """Derive a CLI exit code from a Kernel response dict."""
+    if not isinstance(result, dict):
+        return 0
+    return 1 if result.get("status") in ("error", "failed", "blocked", "rollback_partial") else 0
+
+
 def main():
     if len(sys.argv) < 2:
         print_help()
@@ -260,60 +276,49 @@ def main():
     args = sys.argv[2:]
     rc = 0
 
-    if cmd == "build":
-        rc = cmd_build(args)
-    elif cmd == "dev":
-        rc = cmd_dev(args)
-    elif cmd == "develop":
-        cmd_develop(args)
-    elif cmd == "run":
-        cmd_run(args)
-    elif cmd == "batch":
-        rc = cmd_batch(args)
-    elif cmd == "create":
-        cmd_create(args)
-    elif cmd == "analyze":
-        cmd_analyze(args)
-    elif cmd == "diagnose":
-        cmd_diagnose(args)
-    elif cmd == "fix":
-        cmd_fix(args)
-    elif cmd == "validate":
-        cmd_validate(args)
-    elif cmd == "verify":
-        cmd_verify(args)
-    elif cmd == "feedback":
-        rc = cmd_feedback(args)
-    elif cmd == "docs":
-        cmd_docs(args)
-    elif cmd == "rv":
-        cmd_runtime_view(args)
-    elif cmd == "icon":
-        rc = cmd_icon(args)
-    elif cmd == "refactor":
-        cmd_refactor(args)
-    elif cmd == "rollback":
-        cmd_rollback(args)
-    elif cmd == "snapshot":
-        cmd_snapshot(args)
-    elif cmd == "plan":
-        cmd_plan(args)
-    elif cmd == "impact":
-        cmd_impact(args)
-    elif cmd == "prereq":
-        cmd_prereq_manager(args)
-    elif cmd == "edit-logic":
-        rc = cmd_edit_logic(args)
-    elif cmd == "setup":
-        cmd_setup(args)
+    handlers = {
+        "build": cmd_build,
+        "dev": cmd_dev,
+        "develop": cmd_develop,
+        "run": cmd_run,
+        "batch": cmd_batch,
+        "create": cmd_create,
+        "analyze": cmd_analyze,
+        "diagnose": cmd_diagnose,
+        "fix": cmd_fix,
+        "validate": cmd_validate,
+        "verify": cmd_verify,
+        "feedback": cmd_feedback,
+        "docs": cmd_docs,
+        "rv": cmd_runtime_view,
+        "icon": cmd_icon,
+        "refactor": cmd_refactor,
+        "rollback": cmd_rollback,
+        "snapshot": cmd_snapshot,
+        "plan": cmd_plan,
+        "impact": cmd_impact,
+        "prereq": cmd_prereq_manager,
+        "edit-logic": cmd_edit_logic,
+        "setup": cmd_setup,
+        "health": cmd_health,
+        "test": cmd_test,
+    }
+
+    if cmd in ("help", "-h", "--help"):
+        print_help()
     elif cmd == "version":
         cmd_version()
-    elif cmd == "health":
-        rc = cmd_health(args)
-    elif cmd == "test":
-        rc = cmd_test(args)
-    elif cmd in ("help", "-h", "--help"):
-        print_help()
+    elif cmd in handlers:
+        # Subcommands with their own argparse/forwarded --help pass through.
+        if ("-h" in args or "--help" in args) and cmd not in ("prereq", "edit-logic"):
+            doc = (handlers[cmd].__doc__ or "").strip()
+            if doc:
+                print(doc)
+            else:
+                print_help()
+            sys.exit(0)
+        ret = handlers[cmd](args)
+        rc = ret if isinstance(ret, int) else 0
     else:
         print(f"Unknown command: {cmd}")
         print_help()
@@ -371,7 +376,7 @@ def cmd_develop(args):
 
     if not text.strip():
         print("Error: please provide a natural language request")
-        return
+        return 1
 
     # Detect mode: contains analysis/comprehension keywords → analyze
     analyze_kw = ("analyze", "list", "show", "check", "inspect", "validate", "diagnos",
@@ -385,6 +390,7 @@ def cmd_develop(args):
     else:
         result = _kernel("develop", text, preview=preview)
     _print_kernel(result)
+    return _kernel_rc(result)
 
 
 # ─── Build ────────────────────────────────────────────────────────
@@ -604,7 +610,7 @@ def cmd_create(args):
 
     if not name:
         print("Error: name is required")
-        return
+        return 1
 
     # Build natural language request
     extra = ""
@@ -618,6 +624,7 @@ def cmd_create(args):
     text = f"create {sub} {name} in {module}{extra}"
     result = _kernel("develop", text)
     _print_kernel(result)
+    return _kernel_rc(result)
 
 
 # ─── Analyze ──────────────────────────────────────────────────────
@@ -693,6 +700,7 @@ def cmd_analyze(args):
         print(item["content"])
         if item.get("truncated"):
             print("... [truncated]")
+    return _kernel_rc(result)
 
 
 # ─── Diagnose / Fix ───────────────────────────────────────────────
@@ -704,18 +712,23 @@ def cmd_diagnose(args):
     text = f"diagnose the workspace {ws}" if ws else "diagnose the workspace"
     result = _kernel("analyze", text, workspace=ws)
     _print_kernel(result)
+    return _kernel_rc(result)
 
 
 def cmd_fix(args):
     """Fix via Kernel — routes through repair()."""
-    result = _kernel("repair", "fix workspace issues")
+    ws = _get_ws(args)
+    result = _kernel("repair", "fix workspace issues", workspace=ws)
     _print_kernel(result)
+    return _kernel_rc(result)
 
 
 def cmd_validate(args):
     """Validate via Kernel — routes through analyze()."""
-    result = _kernel("analyze", "validate workspace")
+    ws = _get_ws(args)
+    result = _kernel("analyze", "validate workspace", workspace=ws)
     _print_kernel(result)
+    return _kernel_rc(result)
 
 
 def cmd_verify(args):
@@ -763,6 +776,7 @@ def cmd_verify(args):
         text = f"verify module {target}" if target else "verify workspace"
     result = _kernel("analyze", text, workspace=ws)
     _print_kernel(result)
+    return _kernel_rc(result)
 
 
 def cmd_feedback(args):
@@ -973,6 +987,7 @@ def cmd_refactor(args):
         text = f"rename command {old} to {new} in {module}" if module else f"rename {old} to {new}"
         result = _kernel("repair", text)
         _print_kernel(result)
+        return _kernel_rc(result)
     elif sub == "move":
         cmd_name = args[1] if len(args) > 1 else ""
         src = _parse_flag(args, "--from")
@@ -980,22 +995,23 @@ def cmd_refactor(args):
         text = f"move command {cmd_name} from {src} to {tgt}"
         result = _kernel("repair", text)
         _print_kernel(result)
+        return _kernel_rc(result)
     else:
         print(f"Unknown refactor op: {sub}")
+        return 1
 
 
 def cmd_rollback(args):
     """Rollback via Kernel — routes through repair()."""
     if "--list" in args or "-l" in args:
         result = _kernel("repair", "list rollback points")
-        _print_kernel(result)
     elif "--id" in args:
         bid = args[args.index("--id") + 1] if args.index("--id") + 1 < len(args) else ""
         result = _kernel("repair", f"rollback to {bid}")
-        _print_kernel(result)
     else:
         result = _kernel("repair", "list rollback points")
-        _print_kernel(result)
+    _print_kernel(result)
+    return _kernel_rc(result)
 
 
 def cmd_plan(args):
@@ -1023,7 +1039,7 @@ def cmd_plan(args):
     intent_type = type_map.get(args[0].lower(), None)
     if not intent_type:
         print(f"Unknown type: {args[0]}. Valid: {', '.join(type_map.keys())}")
-        return
+        return 1
     flags = _get_flags(args)
     i = Intent(
         type=intent_type,
@@ -1032,17 +1048,17 @@ def cmd_plan(args):
         framework=flags.get("--fw", "MyFramework"),
     )
     result = plan(i)
-    _print_result(result.to_dict())
+    return _print_result(result.to_dict())
 
 
 def cmd_impact(args):
     """Analyze impact of a change."""
     if len(args) < 3:
         print("Usage: cade impact <entity_name> <type> <operation>")
-        return
+        return 1
     from intent import analyze
     result = analyze(entity_name=args[0], entity_type=args[1], operation=args[2])
-    _print_result(result.to_dict())
+    return _print_result(result.to_dict())
 
 
 
@@ -1258,6 +1274,7 @@ def cmd_snapshot(args):
     else:
         result = _kernel("repair", "create workspace snapshot")
     _print_kernel(result)
+    return _kernel_rc(result)
 
 
 # ─── Version / Test ───────────────────────────────────────────────
@@ -1269,11 +1286,14 @@ def cmd_health(args):
     """
     from build import validate_workspace, diagnose_environment
     ws = _get_ws(args)
+    has_issues = False
 
     print("=== Environment ===")
     diag = diagnose_environment()
     for c in diag["checks"]:
         print(f"  [{'OK' if c['ok'] else 'FAIL'}] {c['name']}")
+    if diag["issues"]:
+        has_issues = True
 
     if ws:
         print(f"\n=== Workspace: {ws} ===")
@@ -1284,9 +1304,12 @@ def cmd_health(args):
             print(f"  [WARN] {w}")
         if not health["issues"]:
             print("  [OK] Workspace structure valid")
+        else:
+            has_issues = True
 
     if diag["issues"]:
         print(f"\nIssues: {len(diag['issues'])}")
+    return 1 if has_issues else 0
 
 
 def cmd_version():

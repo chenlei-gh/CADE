@@ -135,6 +135,13 @@ def _is_self_repo(workspace: Path) -> bool:
     resolves elsewhere, so it keeps the default exclusion.
     """
     try:
+        if not workspace.is_dir():
+            return False
+        # Even if a hook inside a CAA workspace is repointed at its mirrored
+        # .agents copy, a workspace carrying *.edu frameworks is never CADE's
+        # own development repository.
+        if any(p.is_dir() and p.name.endswith(".edu") for p in workspace.iterdir()):
+            return False
         candidate = workspace / ".agents" / "skills" / "catia-caa-dev"
         return candidate.resolve() == SKILL_ROOT.resolve()
     except (OSError, ValueError):

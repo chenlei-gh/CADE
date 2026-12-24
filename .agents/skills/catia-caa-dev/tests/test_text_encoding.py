@@ -453,6 +453,218 @@ def main():
             res_emoji.get("status") != "applied" and emoji_target.read_bytes() == emoji_orig,
             detail=f"status={res_emoji.get('status')}, bytes={emoji_target.read_bytes()!r}",
         )
+
+        # ── 7. Deep audit regression checks ──────────────────────────────
+        print("\n[7] Deep audit regression checks")
+
+        # 7.1 generator.py writes Simplified_Chinese/*.CATNls as strict GBK (not UTF-8)
+        import generator as gen_mod
+        gen_out = tmp_root / "gen_out"
+        gen_out.mkdir(parents=True, exist_ok=True)
+        tg = gen_mod.TemplateGenerator()
+        tg.templates_dir = SKILL_ROOT / "templates"
+        gen_res = tg._gen_from_dir("command", "MyCmd", gen_out, None, "MyFw", "MyMod.m")
+        gen_zh = list(gen_out.rglob("Simplified_Chinese/*.CATNls"))
+        gen_zh_ok = False
+        if gen_res.get("status") == "success" and gen_zh:
+            raw_zh = gen_zh[0].read_bytes()
+            try:
+                decoded_zh = raw_zh.decode("gbk", errors="strict")
+                # Verify it is GBK bytes, NOT UTF-8 bytes
+                try:
+                    raw_zh.decode("utf-8", errors="strict")
+                    is_utf8 = True
+                except UnicodeDecodeError:
+                    is_utf8 = False
+                gen_zh_ok = ("命令" in decoded_zh) and (not is_utf8)
+            except UnicodeDecodeError:
+                gen_zh_ok = False
+        ck("generator._gen_from_dir writes Simplified_Chinese CATNls as GBK", gen_zh_ok, str(gen_zh))
+
+        # 7.2 generator._gen_root_files does not emit duplicate .h entries
+        root_tpl = tmp_root / "root_tpl"
+        root_tpl.mkdir(parents=True, exist_ok=True)
+        (root_tpl / "Widget.h").write_text("// header\n", encoding="utf-8")
+        (root_tpl / "Widget.cpp").write_text("// source\n", encoding="utf-8")
+        tg_root = gen_mod.TemplateGenerator()
+        tg_root.templates_dir = root_tpl
+        root_out = tmp_root / "root_out"
+        root_out.mkdir(parents=True, exist_ok=True)
+        root_res = tg_root._gen_root_files("Widget", "MyWidget", root_out, "MyFw", "MyMod.m")
+        gen_files = root_res.get("generated_files", [])
+        ck(
+            "generator._gen_root_files emits each extension only once",
+            len(gen_files) == len(set(gen_files)) == 2,
+            str(gen_files),
+        )
+
+        # 7.3 ChangeSet.rollback() fallback text encode error does not truncate existing file
+        rb_target = ws / "DemoFw/CNext/resources/msgcatalog/Simplified_Chinese/RbNoTrunc.CATNls"
+        rb_orig = 'Keep.Title = "回滚保护";\r\n'.encode("gbk")
+        rb_target.write_bytes(rb_orig)
+        cs_rb = ChangeSet(action="rb_no_trunc", description="unencodable fallback")
+        cs_rb._backups[str(rb_target)] = ('Bad.Title = "⚠";\n', None)
+        rb_res = cs_rb.rollback()
+        ck(
+            "ChangeSet.rollback() does not truncate file on GBK encode error",
+            rb_res["status"] == "rollback_partial" and rb_target.read_bytes() == rb_orig,
+            f"status={rb_res['status']}, bytes={rb_target.read_bytes()!r}",
+        )
+
+        # 7.4 check_nls_conventions skips .caa_backups/ for hardcoded SetTitle
+        tools_dir = str(SKILL_ROOT / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import check_nls_conventions as nls_conv
+        nls_ws = tmp_root / "nls_ws"
+        bak_src = nls_ws / ".caa_backups" / "Fw.edu" / "BakMod.m" / "src"
+        bak_src.mkdir(parents=True, exist_ok=True)
+        (bak_src / "BakDlg.cpp").write_text('#include "CATDlgDialog.h"\nSetTitle("Hard");\n', encoding="utf-8")
+        real_src = nls_ws / "Fw.edu" / "RealMod.m" / "src"
+        real_src.mkdir(parents=True, exist_ok=True)
+        (real_src / "RealDlg.cpp").write_text('#include "CATDlgDialog.h"\nSetTitle("Real");\n', encoding="utf-8")
+        scan_res = nls_conv.scan_workspace(nls_ws)
+        st_files = [Path(x["file"]).name for x in scan_res["hardcoded_settitle"]]
+        ck(
+            "check_nls_conventions skips .caa_backups/ for hardcoded SetTitle",
+            st_files == ["RealDlg.cpp"],
+            str(st_files),
+        )
+
+        # 7.5 intents/objects.py: <codeFramework> support & READ_FAILED handling
+        import intents.objects as obj_mod
+        code_xml = '<?xml version="1.0"?>\n<codeFramework xmlns="http://www.3ds.ic">\n  <prerequisite name="System" access="Public" />\n</codeFramework>\n'
+        updated_code_xml = obj_mod._add_prerequisites(code_xml, ("Visualization",))
+        ck(
+            "objects._add_prerequisites supports <codeFramework>",
+            updated_code_xml is not None and 'name="Visualization"' in updated_code_xml,
+            repr(updated_code_xml),
+        )
+
+        bad_fw_dir = tmp_root / "BadFw.edu"
+        bad_mod_dir = bad_fw_dir / "BadMod.m"
+        bad_mod_dir.mkdir(parents=True, exist_ok=True)
+        bad_imake = bad_mod_dir / "Imakefile.mk"
+        bad_imake.write_bytes(b"\xff\xfe\x80\x81\xfe\xff")
+        bad_fw = SimpleNamespace(
+            name="BadFw.edu",
+            path=bad_fw_dir,
+            cnext_dir=lambda: bad_fw_dir / "CNext",
+            dictionary_path=lambda: bad_fw_dir / "CNext" / "code" / "dictionary" / "BadFw.dico",
+            identitycard_path=lambda: bad_fw_dir / "IdentityCard" / "IdentityCard.xml",
+        )
+        bad_mod = SimpleNamespace(
+            name="BadMod.m",
+            path=bad_mod_dir,
+            framework=bad_fw,
+            imakefile_path=lambda: bad_imake,
+            local_interfaces_dir=lambda: bad_mod_dir / "LocalInterfaces",
+            src_dir_path=lambda: bad_mod_dir / "src",
+        )
+        bad_snap = SimpleNamespace(
+            find_module=lambda name, fw=None: bad_mod,
+            get_module=lambda name, fw=None: bad_mod,
+            find_framework=lambda name: bad_fw,
+            get_framework=lambda name: bad_fw,
+            frameworks=[bad_fw],
+        )
+        bad_ctx = SimpleNamespace(snapshot=bad_snap, refresh=lambda: None, workspace=tmp_root)
+        orig_ltr = sys.modules.get("late_type_resolver")
+        orig_val_mod = obj_mod.validate_module
+        sys.modules["late_type_resolver"] = SimpleNamespace(
+            LateTypeResolver=lambda: SimpleNamespace(
+                describe=lambda t: {"is_late_type": True}
+            )
+        )
+        obj_mod.validate_module = lambda ctx, module, fw=None: {"status": "ok"}
+        try:
+            bad_ext_res = obj_mod.create_extension(
+                bad_ctx, "MyExt", "MyTarget", "BadMod.m", implements=["CATI3DGeoVisu"]
+            )
+        finally:
+            obj_mod.validate_module = orig_val_mod
+            if orig_ltr is None:
+                sys.modules.pop("late_type_resolver", None)
+            else:
+                sys.modules["late_type_resolver"] = orig_ltr
+        ck(
+            "objects.create_extension returns READ_FAILED on corrupt Imakefile",
+            bad_ext_res.get("status") == "error" and bad_ext_res.get("reason_code") == "READ_FAILED",
+            repr(bad_ext_res),
+        )
+
+        # 7.6 build.py module resolution and scoping helpers
+        import build as build_mod
+        b_ws = tmp_root / "build_ws"
+        (b_ws / "Alpha.edu" / "ModA.m").mkdir(parents=True, exist_ok=True)
+        (b_ws / "Beta.edu" / "ModB.m").mkdir(parents=True, exist_ok=True)
+        p_ok, e_ok = build_mod._resolve_target_module_path(b_ws, "ModA")
+        p_miss, e_miss = build_mod._resolve_target_module_path(b_ws, "Missing")
+        (b_ws / "Beta.edu" / "ModA.m").mkdir(parents=True, exist_ok=True)
+        p_amb, e_amb = build_mod._resolve_target_module_path(b_ws, "ModA")
+        ck(
+            "build._resolve_target_module_path handles unique, missing, ambiguous",
+            p_ok is not None and e_ok is None
+            and p_miss is None and "not found" in (e_miss or "")
+            and p_amb is None and "ambiguous" in (e_amb or ""),
+            f"ok={p_ok}, miss={e_miss}, amb={e_amb}",
+        )
+        ck(
+            "build._scope_mkmk_options_to_module drops -a without positional module arg",
+            build_mod._scope_mkmk_options_to_module("-u -a", "ModA.m") == "-u",
+            build_mod._scope_mkmk_options_to_module("-u -a", "ModA.m"),
+        )
+
+        # 7.7 cade.py _kernel_rc, cmd_fix/cmd_validate ws forwarding, and --help handling
+        ck(
+            "cade._kernel_rc returns 1 on error/failed/blocked and 0 on ok",
+            cade._kernel_rc({"status": "error"}) == 1
+            and cade._kernel_rc({"status": "failed"}) == 1
+            and cade._kernel_rc({"status": "blocked"}) == 1
+            and cade._kernel_rc({"status": "ok"}) == 0
+            and cade._kernel_rc({"status": "needs_clarification"}) == 0,
+        )
+        seen_calls = []
+        orig_kernel = cade._kernel
+        cade._kernel = lambda mode, text, **kw: (seen_calls.append((mode, text, kw)) or {"status": "error", "message": "boom"})
+        try:
+            with redirect_stdout(io.StringIO()):
+                fix_rc = cade.cmd_fix([str(b_ws)])
+                val_rc = cade.cmd_validate([str(b_ws)])
+        finally:
+            cade._kernel = orig_kernel
+        ck(
+            "cade.cmd_fix & cmd_validate forward workspace and return non-zero on error",
+            fix_rc == 1 and val_rc == 1
+            and len(seen_calls) == 2
+            and seen_calls[0][2].get("workspace") == str(b_ws)
+            and seen_calls[1][2].get("workspace") == str(b_ws),
+            str(seen_calls),
+        )
+
+        # 7.8 check_intent._is_self_repo rejects *.edu workspaces even if SKILL_ROOT matches
+        import check_intent as ci_mod
+        fake_caa_ws = tmp_root / "fake_caa_ws"
+        fake_skill = fake_caa_ws / ".agents" / "skills" / "catia-caa-dev"
+        fake_skill.mkdir(parents=True, exist_ok=True)
+        (fake_caa_ws / "Demo.edu").mkdir(parents=True, exist_ok=True)
+        orig_sr = ci_mod.SKILL_ROOT
+        ci_mod.SKILL_ROOT = fake_skill
+        try:
+            rejected = not ci_mod._is_self_repo(fake_caa_ws)
+        finally:
+            ci_mod.SKILL_ROOT = orig_sr
+        ck("check_intent._is_self_repo rejects CAA workspace with *.edu", rejected)
+
+        # 7.9 kernel.ALLOWED_BUILD_OPTIONS drops invalid -n and unverified -c
+        import kernel as kernel_mod
+        ck(
+            "kernel.ALLOWED_BUILD_OPTIONS excludes -n and -c",
+            "-n" not in kernel_mod.ALLOWED_BUILD_OPTIONS
+            and "-c" not in kernel_mod.ALLOWED_BUILD_OPTIONS
+            and "-a -nobuild" in kernel_mod.ALLOWED_BUILD_OPTIONS,
+            str(sorted(kernel_mod.ALLOWED_BUILD_OPTIONS)),
+        )
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 

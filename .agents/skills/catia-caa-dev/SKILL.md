@@ -1126,12 +1126,12 @@ python skills/build.py ./MyFw.edu/MyModule.m  # 只编译指定模块
 ```python
 from build import (
     # 编译 (7)
-    incremental_build,   # mkmk -u   增量编译
-    full_build,          # mkmk -a   全量编译
-    clean_build,         # mkmk -c   Clean后编译
-    debug_build,         # mkmk -g   Debug编译
-    dry_run_build,       # mkmk -n   预览模式
-    build_with_threads,  # mkmk -j N 多线程编译
+    incremental_build,   # mkmk -u -a      增量编译（-u 重置持久编译选项）
+    full_build,          # mkmk -a         全量编译
+    clean_build,         # mkmk -a -u      重置持久选项后重编（B28 无 -c，不删 win_b64）
+    debug_build,         # mkmk -a -g      Debug编译
+    dry_run_build,       # mkmk -a -nobuild 预览模式（B28 无 -n）
+    build_with_threads,  # mkmk -a -j N    多线程编译
     mkmk_version,        # mkmkversion
 
     # Runtime View (2)

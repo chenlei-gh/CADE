@@ -67,7 +67,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from utils import Cache, Logger, output_json, render_template
+from utils import Cache, Logger, output_json, render_template, text_encoding_for
 
 
 class TemplateGenerator:
@@ -188,7 +188,7 @@ class TemplateGenerator:
         dst = out / f"{fw}.dico"
         content = src.read_text(encoding="utf-8")
         content = self._replace(content, name, fw, mod)
-        dst.write_text(content, encoding="utf-8")
+        self._write_generated(dst, content)
         self.logger.write(f"Generated: {dst}")
         return self._success([str(dst)], "dictionary", name)
 
@@ -221,7 +221,7 @@ class TemplateGenerator:
                     extra_kwargs["IInterfaceName"] = iface
                 content = self._replace(content, name, fw, mod, **extra_kwargs)
 
-                out_file.write_text(content, encoding="utf-8")
+                self._write_generated(out_file, content)
                 generated.append(str(out_file))
                 self.logger.write(f"Generated: {out_file}")
 
@@ -230,7 +230,7 @@ class TemplateGenerator:
     def _gen_root_files(self, prefix, name, out, fw, mod, *, extra_repl=None):
         """Generate from root-level template files matching prefix (e.g. Component.h/.cpp)"""
         generated = []
-        patterns = [f"{prefix}.h", f"{prefix}.cpp", f"{prefix}.h", f"{prefix}.mk"]
+        patterns = [f"{prefix}.h", f"{prefix}.cpp", f"{prefix}.mk"]
         found = False
 
         for pat in patterns:
@@ -241,7 +241,7 @@ class TemplateGenerator:
                 out_file = out / f"{name}{ext}"
                 content = src.read_text(encoding="utf-8")
                 content = self._replace(content, name, fw, mod, **(extra_repl or {}))
-                out_file.write_text(content, encoding="utf-8")
+                self._write_generated(out_file, content)
                 generated.append(str(out_file))
                 self.logger.write(f"Generated: {out_file}")
 
@@ -251,6 +251,13 @@ class TemplateGenerator:
         return self._success(generated, prefix.lower(), name)
 
     # ─── Helpers ──────────────────────────────────────────────────
+
+    @staticmethod
+    def _write_generated(out_file: Path, content: str) -> None:
+        """Encode strictly before writing so GBK catalogs are never UTF-8 or truncated."""
+        enc = text_encoding_for(out_file)
+        data = content.replace("\r\n", "\n").replace("\r", "\n").encode(enc, errors="strict")
+        out_file.write_bytes(data.replace(b"\n", b"\r\n"))
 
     def _replace(self, content: str, name: str, fw: str, mod: str, **extra) -> str:
         """Render template content by replacing all placeholders.

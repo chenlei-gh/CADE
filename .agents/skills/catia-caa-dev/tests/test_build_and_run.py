@@ -118,7 +118,7 @@ finally:
     # Cleanup per call, not batched — _build_bat holds only the latest path.
     env.cleanup_build_bat()
 
-for opt, label in [("-g", "debug"), ("-c", "clean"), ("-a", "full")]:
+for opt, label in [("-a -g", "debug"), ("-a -u", "clean-reset"), ("-a", "full")]:
     try:
         c, d = env.build_time_command(WORKSPACE, opt)
         check(f"2.x build_time_command({label})", len(c) > 0, f"opt={opt}")
@@ -325,7 +325,7 @@ print("=" * 70)
 
 # Only test command generation, not actual mkmk execution.
 # Actual builds require a real workspace and RADE environment.
-for opt, label in [("-u", "incremental"), ("-a", "full"), ("-c", "clean"), ("-g", "debug"), ("-n", "dry-run")]:
+for opt, label in [("-u -a", "incremental"), ("-a", "full"), ("-a -u", "clean-reset"), ("-a -g", "debug"), ("-a -nobuild", "dry-run")]:
     try:
         c, d = env.build_time_command(str(WORKSPACE), opt)
         ok = len(c) > 0

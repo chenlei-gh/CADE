@@ -713,8 +713,8 @@ class ChangeSet:
                     if raw is not None:
                         Path(path_str).write_bytes(raw)
                     elif text is not None:
-                        enc = _text_encoding_for(Path(path_str))
-                        Path(path_str).write_text(text, encoding=enc, newline="\r\n")
+                        p = Path(path_str)
+                        p.write_bytes(self._expected_text_bytes(p, text))
                 except Exception:
                     pass
 
@@ -727,8 +727,8 @@ class ChangeSet:
                     if raw is not None:
                         Path(path_str).write_bytes(raw)
                     elif text is not None:
-                        enc = _text_encoding_for(Path(path_str))
-                        Path(path_str).write_text(text, encoding=enc, newline="\r\n")
+                        p = Path(path_str)
+                        p.write_bytes(self._expected_text_bytes(p, text))
                 except Exception:
                     pass
 
@@ -740,10 +740,8 @@ class ChangeSet:
                     if raw is not None:
                         Path(path_str).write_bytes(raw)
                     elif text is not None:
-                        enc = _text_encoding_for(Path(path_str))
-                        Path(path_str).write_text(
-                            text, encoding=enc, newline="\r\n"
-                        )
+                        p = Path(path_str)
+                        p.write_bytes(self._expected_text_bytes(p, text))
                 except Exception:
                     pass
 
@@ -779,8 +777,8 @@ class ChangeSet:
                 if raw is not None:
                     Path(path_str).write_bytes(raw)
                 elif text is not None:
-                    enc = _text_encoding_for(Path(path_str))
-                    Path(path_str).write_text(text, encoding=enc, newline="\r\n")
+                    p = Path(path_str)
+                    p.write_bytes(self._expected_text_bytes(p, text))
             except Exception as e:
                 result["errors"].append(f"Failed to restore {path_str}: {e}")
 
@@ -799,8 +797,8 @@ class ChangeSet:
                 if raw is not None:
                     Path(path_str).write_bytes(raw)
                 elif text is not None:
-                    enc = _text_encoding_for(Path(path_str))
-                    Path(path_str).write_text(text, encoding=enc, newline="\r\n")
+                    p = Path(path_str)
+                    p.write_bytes(self._expected_text_bytes(p, text))
             except Exception as e:
                 result["errors"].append(f"Failed to restore deleted {path_str}: {e}")
 

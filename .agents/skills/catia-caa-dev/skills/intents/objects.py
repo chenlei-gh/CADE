@@ -210,6 +210,17 @@ def _link_with_state(imake_text: str, libs: tuple) -> str:
     return "INJECTED"
 
 
+_IDENTITY_ROOT_TAGS = ("eduFramework", "codeFramework")
+
+
+def _identity_root_tag(identity_xml: str) -> Optional[str]:
+    """Return the XML IdentityCard root element name, or None if not XML."""
+    for tag in _IDENTITY_ROOT_TAGS:
+        if f"<{tag}" in identity_xml:
+            return tag
+    return None
+
+
 def _add_prerequisites(identity_xml: str, frameworks: tuple) -> Optional[str]:
     """Return IdentityCard.xml text declaring `frameworks` as Public prerequisites.
 
@@ -227,7 +238,8 @@ def _add_prerequisites(identity_xml: str, frameworks: tuple) -> Optional[str]:
     the file is not the XML form (a .h IdentityCard has its own syntax and is
     left untouched rather than corrupted).
     """
-    if "<eduFramework" not in identity_xml:
+    root_tag = _identity_root_tag(identity_xml)
+    if root_tag is None:
         return None
     missing = [
         fw for fw in frameworks
@@ -244,7 +256,7 @@ def _add_prerequisites(identity_xml: str, frameworks: tuple) -> Optional[str]:
     block = "".join(
         f'{indent}<prerequisite name="{fw}" access="Public" />{nl}' for fw in missing
     )
-    closing = identity_xml.rfind("</eduFramework>")
+    closing = identity_xml.rfind(f"</{root_tag}>")
     if closing < 0:
         return None
     line_start = identity_xml.rfind(nl, 0, closing)
@@ -483,7 +495,14 @@ def create_extension(
     imake_path = mod.imakefile_path()
     imake_old = None
     if isinstance(imake_path, Path) and imake_path.exists():
-        raw_imake = read_text_strict(imake_path)
+        try:
+            raw_imake = read_text_strict(imake_path)
+        except (OSError, UnicodeDecodeError) as exc:
+            return _extension_error(
+                f"Failed to read Imakefile '{imake_path}': {exc}",
+                reason_code="READ_FAILED",
+                file=str(imake_path),
+            )
         # Only a real file body can be patched; a non-str here would mean the
         # snapshot handed back a placeholder, and rewriting it would corrupt
         # the Imakefile.
@@ -500,7 +519,14 @@ def create_extension(
     dico_path = fw.dictionary_path()
     entry = rendered["dictionary_line"]
     if isinstance(dico_path, Path) and dico_path.exists():
-        old = read_text_strict(dico_path)
+        try:
+            old = read_text_strict(dico_path)
+        except (OSError, UnicodeDecodeError) as exc:
+            return _extension_error(
+                f"Failed to read dictionary '{dico_path}': {exc}",
+                reason_code="READ_FAILED",
+                file=str(dico_path),
+            )
         if entry.strip() not in old.splitlines():
             stripped = old.rstrip()
             master_cs.add_modify(dico_path, (stripped + "\n" if stripped else "") + entry)
@@ -518,14 +544,21 @@ def create_extension(
         candidate = fw.identitycard_path()
         if isinstance(candidate, Path) and candidate.exists():
             identity_path = candidate
-            identity_old = read_text_strict(candidate)
+            try:
+                identity_old = read_text_strict(candidate)
+            except (OSError, UnicodeDecodeError) as exc:
+                return _extension_error(
+                    f"Failed to read IdentityCard '{candidate}': {exc}",
+                    reason_code="READ_FAILED",
+                    file=str(candidate),
+                )
             identity_new = _add_prerequisites(
                 identity_old, tuple(rendered["required_frameworks"])
             )
             if identity_new is None:
                 prereq_state = (
                     "ALREADY_DECLARED"
-                    if "<eduFramework" in identity_old
+                    if _identity_root_tag(identity_old) is not None
                     else "NOT_XML_IDENTITYCARD"
                 )
             else:
