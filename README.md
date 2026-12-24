@@ -41,18 +41,20 @@ Generates complete, compilable CAA component scaffolding in a single call — no
 - **Commands & StateCommands**: State-chart initialization, `PathElementAgent` bindings, lifecycle methods (`Activated`, `Canceled`, `Desactivated`), OK/Cancel dialog patterns.
 - **Dialogs**: `CATDlgDialog` with container/control layouts, event subscriber callbacks, NLS message catalog entries.
 - **Workbenches & Addins**: Custom workbench containers, toolbars, `CommandHeader` registration, `CATIAfrGeneralWksAddin` dictionary bindings.
-- **Components & Interfaces**: COM-style interface declarations, `TIE`/`BOA` macros, code extensions, data member scaffolding.
-- **Resources**: `.dico` dictionary entries, `.CATNls`/`.CATRsc` message catalogs, BMP icon generation (22×22, anti-aliased, domain-mapped).
+- **Components & Interfaces**: COM-style interface declarations, `TIE`/`BOA` macros, verified extension scaffolding (`CATIVisu`/`CATI3DGeoVisu` via `CATExtIVisu` + `TIE_CATI3DGeoVisu`), data member scaffolding.
+- **Resources**: `.dico` dictionary entries, `.CATNls`/`.CATRsc` message catalogs, BMP icon generation (22×22 Normal + 32×32 Large, anti-aliased, domain-mapped).
 - **Imakefile.mk**: Correct `BUILT_OBJECT_TYPE`, `LINK_WITH` dependencies, and prerequisite framework declarations.
 
-Every generated component includes all 8+ cross-directory files that CAA requires: `LocalInterfaces/*.h`, `src/*.cpp`, `CNext/code/dictionary/*.dico`, `CNext/resources/msgcatalog/*.CATNls`, and the module `Imakefile.mk`.
+Every generated component includes the cross-directory files that CAA requires: `LocalInterfaces/*.h`, `src/*.cpp`, `CNext/code/dictionary/*.dico`, `CNext/resources/msgcatalog/*.CATNls`, and the module `Imakefile.mk`.
 
 ### Build & Runtime
 
-- **mkmk integration**: Incremental builds (`mkmk -u`), clean rebuilds, multi-threaded compilation with parsed error output.
+- **mkmk integration**: Incremental builds (`mkmk -u`), full/clean rebuilds, multi-threaded compilation, and GBK-aware compiler output decoding (`_decode_mkmk_output`).
+- **Pre-build static gate (`build_gate.py`)**: Checks headers, includes, and fabricated API calls against `MethodIndex` / `HeaderMap` before launching `mkmk`.
 - **Prerequisites engine**: Automatic `IdentityCard.xml` framework dependency resolution and `mkGetPreq` workspace population.
-- **Runtime View assembly**: Automated `mkCreateRuntimeView` for `win_b64` runtime trees.
-- **CATIA launch with workspace mounted**: `run.py <workspace>` invokes `mkrun` with `CATDLLPath` / `CATDictionaryPath` / `CATMsgCatalogPath` set. Bare `CATSTART.exe` starts CATIA without loading any custom CAA DLLs — check `runtime_view_mounted` in the result, not just `status=started`.
+- **OSM catalog compilation**: Compiles `.osm` feature catalogs to `.CATfct` and syncs the Runtime View (`--compile-catalogs`).
+- **Runtime View assembly**: Automated `mkCreateRuntimeView` for `win_b64` runtime trees (`cade rv [workspace]`).
+- **CATIA launch with workspace mounted**: `run.py <workspace>` invokes `tck_init → mkinit → mkrun` with `CATDLLPath` / `CATDictionaryPath` / `CATMsgCatalogPath` set. Bare `CATSTART.exe` starts CATIA without loading custom CAA DLLs — check `runtime_view_mounted` in the result, not just `status=started`.
 - **Compiled CAA Batch**: `run_caa_batch` runs descriptor-driven `batchmain` libraries through `CATBatch.exe` with preflight validation (descriptor, DLL, export table, input files).
 
 ### Static Analysis & Impact Assessment
@@ -60,13 +62,23 @@ Every generated component includes all 8+ cross-directory files that CAA require
 - **Workspace topology scanning**: Parses Framework/Module/Interface/Component relationships from `IdentityCard.xml`, `.dico` dictionaries, and `Imakefile.mk` files.
 - **API grounding**: Verifies CAA API usage against official CATIA B28 SDK headers — prevents AI hallucination of non-existent macros, classes, and method signatures.
 - **Dependency graph**: Inter-module dependency visualization with Mermaid export.
-- **Blast-radius analysis**: Identifies all affected files, dictionary entries, and callers before refactoring.
+- **Blast-radius analysis**: Identifies affected files, dictionary entries, and callers before refactoring.
 
 ### Repair & Refactoring
 
 - **ChangeSet mechanism**: All destructive operations produce a preview with backup-backed rollback before any disk write.
 - **Dictionary-aware refactoring**: Renaming a command or interface updates `.dico` entries, NLS catalogs, and header includes in a single atomic operation.
 - **Auto-fix plans**: Targeted remediation for common CAA setup mistakes (missing prerequisites, incorrect macro usage, broken dictionary references).
+
+### Safety, Encoding & Governance
+
+CADE treats silent data corruption and hallucinated APIs as first-class defects:
+
+- **Strict text encoding**: `Simplified_Chinese/` and `Chinese/` `.CATNls` catalogs are treated as GBK. Production read-modify-write, template, diagnostic, verification, and scan paths eliminate lossy `errors="replace"` decoding; `ChangeSet.apply()` writes exact encoded bytes (`write_bytes`) so encoding errors fail cleanly without truncating target files.
+- **Real provenance & verification gating**: `cade edit-logic` captures the true pre-edit file SHA256 baseline before writing and blocks intent registration (`.cade/intent/`) whenever post-edit verification fails.
+- **Intent gate (git commit-msg)**: Enforces explicit declarations (`CADE-Intent:` trailer or `.cade/intent/*.json`) for staged controlled assets (`.cpp`/`.h`/`.dico`/`.CATNls`/`.CATRsc`/`Imakefile.mk`/`IdentityCard.xml`), including CADE's own `templates/**` when running in the self-repo.
+- **Honest capability boundaries**: `capabilities.yaml` registers **32** capabilities. Unverified or proven-fabricated paths refuse cleanly instead of guessing — for example, `create_feature` returns `action: "do_not_fix"` (B28 audit confirmed fabricated APIs), and `create_extension` only generates verified `CATIVisu`/`CATI3DGeoVisu` recipes.
+- **Safe mirror deployment**: When mirroring `.agents/` to a workspace shadow copy, exclude the mutable `cache/` subtree from destructive mirror/purge and only copy top-level static indexes (`*.json`, `*.pickle`) while excluding `runtime.json` and `runtime_view.json`.
 
 ### Knowledge System
 
@@ -120,18 +132,21 @@ cp -r ./CADE/.agents /d/YourCAAWorkspace/
 cp ./CADE/AGENTS.md /d/YourCAAWorkspace/
 ```
 
-The `AGENTS.md` file at the project root is required — it tells the AI agent to use CADE's tools instead of guessing CAA code patterns.
+The `AGENTS.md` file at the project root tells the AI agent to use CADE's toolchain instead of guessing CAA code patterns.
 
 ### Step 3: Install Git Hooks (One-Time Per Clone)
 
-```bash
-cd D:\YourCAAWorkspace
-sh scripts/install-git-hooks.sh
-```
+There are two separate hook sets depending on the repository:
 
-This installs two hooks:
-- `pre-commit`: Reminds you to declare intent for controlled asset changes (non-blocking).
-- `commit-msg`: Enforces the `CADE-Intent:` trailer for staged `.cpp`/`.h`/`.dico`/`.CATNls`/`Imakefile.mk` files.
+```bash
+# A) CADE repository itself: pre-push static audit (runs scripts/static_audit.py)
+cd D:/DevTools/CADE
+sh scripts/install-git-hooks.sh
+
+# B) Your CAA workspace: pre-commit warning + commit-msg CADE-Intent gate
+python .agents/skills/catia-caa-dev/tools/check_intent.py \
+    --install-hooks --workspace "D:/YourCAAWorkspace"
+```
 
 ### Step 4: Verify Environment Detection
 
@@ -152,7 +167,7 @@ Expected output includes your CATIA installation path, TCK environment, and work
 ### Step 6: Verify the Installation
 
 ```bash
-# Quick test suite (84 suites, ~100s, no CATIA needed)
+# Quick test suite (84 suites, ~150s, no CATIA needed)
 python .agents/skills/catia-caa-dev/tests/test_master.py --quick
 
 # Static audit (cross-reference + deep audit, no CATIA needed)
@@ -161,16 +176,16 @@ python scripts/static_audit.py
 
 Both should report 100% pass. If they don't, the most common cause is a missing or misconfigured CATIA installation path.
 
-### Step 7: Launch CATIA with Your Workspace
+### Step 7: Create Runtime View & Launch CATIA
 
 ```bash
 python .agents/skills/catia-caa-dev/skills/run.py D:/YourCAAWorkspace
 ```
 
-Check the JSON output for `"runtime_view_mounted": true`. If it says `false`, your workspace Runtime View hasn't been created yet — run:
+Check the JSON output for `"runtime_view_mounted": true`. If it says `false`, create the workspace Runtime View first:
 
 ```bash
-python .agents/skills/catia-caa-dev/skills/build.py D:/YourCAAWorkspace --rv
+python .agents/skills/catia-caa-dev/skills/cade.py rv D:/YourCAAWorkspace
 ```
 
 ---
@@ -205,8 +220,10 @@ AnalysisModule.m/
 ### Build
 
 ```bash
-python .agents/skills/catia-caa-dev/skills/build.py D:/YourCAAWorkspace/YourModule.m
+python .agents/skills/catia-caa-dev/skills/build.py D:/YourCAAWorkspace --timeout 900
 ```
+
+> Note: Pass `--module <Module.m>` to target a module, though `mkmk -u` may still incrementally relink other modified modules present in the same workspace. Pass `--compile-catalogs` to rebuild `.osm → .CATfct` without running `mkmk`.
 
 ### Run
 
@@ -217,17 +234,26 @@ python .agents/skills/catia-caa-dev/skills/run.py D:/YourCAAWorkspace
 ### CLI Reference
 
 ```text
-cade develop "<request>" [--preview]       # Full pipeline: intent → code
-cade build [workspace] [--full|--clean]    # mkmk build
-cade run [workspace] [--stop|--macro]      # CATIA runtime
-cade batch <param.xml> [--dry-run]         # Compiled CAA batch (CATBatch)
-cade edit-logic --file <path> --reason "..."  # Register manual code edit
-cade analyze [workspace] [--modules|--deps]   # Workspace analysis
-cade diagnose [workspace]                  # Diagnose issues
-cade fix [workspace]                       # Auto-repair
-cade verify [module]                       # Targeted verification
-cade rollback --id <id>                    # Rollback a changeset
-cade refactor rename <old> <new> --module <m>  # Rename with dict update
+cade develop "<request>" [--preview]             # Full pipeline: intent → code
+cade build [workspace] [--full|--clean]          # mkmk build
+cade dev <workspace>                             # Build + Run in one command
+cade run [workspace] [--stop|--macro|--status]   # CATIA runtime
+cade batch <param.xml> [ws] [--dry-run]          # Compiled CAA batch (CATBatch)
+cade rv [workspace]                              # Create Runtime View
+cade edit-logic --file <path> --reason "..."     # Register manual code edit (baseline + verify)
+cade analyze [workspace] [--modules|--deps|--graph]  # Workspace analysis & Mermaid graph
+cade diagnose [workspace]                        # Diagnose issues
+cade fix [workspace]                             # Diagnose + auto-fix
+cade verify [module]                             # Targeted code & UI verification
+cade feedback <module> --symptom "..."           # Record runtime observation
+cade validate [workspace]                        # Validate workspace
+cade prereq <add|remove|list|validate|suggest|init> ...  # IdentityCard prerequisites
+cade icon <name> [options]                       # Generate/deploy 22x22 & 32x32 icons
+cade refactor rename <old> <new> --module <m>    # Rename with dict update
+cade rollback [--list|--id <id>]                 # List or rollback a changeset
+cade plan <type> <name> <module> [--fw fw]       # Generate development plan
+cade impact <entity> <type> <op>                 # Analyze change impact
+cade test [--quick]                              # Run test suite
 ```
 
 ---
@@ -237,9 +263,13 @@ cade refactor rename <old> <new> --module <m>  # Rename with dict update
 CADE maintains quality gates verified through automated test suites:
 
 - **Static verification**: C++ syntax, header includes, macro expansions, and Imakefile definitions — without requiring a compiler.
-- **Architecture contracts**: Layer isolation, single-facade retrieval access, module boundary enforcement.
-- **Fault injection**: Recovery from corrupt manifests, broken builds, interrupted operations.
-- **Lifecycle verification**: End-to-end CAA build (`mkmk`) and CATIA runtime launch (`CNEXT`).
+- **Encoding integrity**: Strict GBK/UTF-8 round-trip, zero truncation on encode error, and `Simplified_Chinese`/`Chinese` catalog checks (`test_text_encoding.py`).
+- **Architecture contracts**: Layer isolation, single-facade retrieval access, module boundary enforcement, and intent-gate self-repo checks.
+- **Fault injection**: Recovery from corrupt manifests, broken builds, and interrupted operations.
+- **Lifecycle verification (`Int-1`, `test_build_and_run.py`)**:
+  - **Tier A**: Environment detection, command generation, parser, and process management.
+  - **Tier B** (opt-in via `CADE_REAL_WORKSPACE`): Real `mkmk` incremental build + DLL check; bumps source `mtime` via `os.utime` without rewriting file bytes and restores timestamps afterwards.
+  - **Tier C**: Live CATIA start/stop lifecycle (`CNEXT`).
 
 ```bash
 # Fast suite (84 suites, skips live CATIA)

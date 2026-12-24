@@ -41,18 +41,20 @@ CADE 把碎片化的 CAA 开发流程（RADE 向导、手动拼装文件、翻�
 - **命令与状态机**：状态转换图初始化、`PathElementAgent` 绑定、生命周期方法（`Activated`、`Canceled`、`Desactivated`）、OK/Cancel 对话框模式。
 - **对话框**：`CATDlgDialog` 容器/控件布局、事件订阅回调、NLS 消息目录条目。
 - **工作台与扩展**：自定义工作台容器、工具栏、`CommandHeader` 注册、`CATIAfrGeneralWksAddin` 字典绑定。
-- **组件与接口**：COM 风格接口声明、`TIE`/`BOA` 宏、代码扩展、数据成员脚手架。
-- **资源文件**：`.dico` 字典条目、`.CATNls`/`.CATRsc` 消息目录、BMP 图标生成（22×22，抗锯齿，按工程领域映射）。
+- **组件与接口**：COM 风格接口声明、`TIE`/`BOA` 宏、经验证的扩展脚手架（`CATIVisu`/`CATI3DGeoVisu` 基于 `CATExtIVisu` + `TIE_CATI3DGeoVisu`）、数据成员脚手架。
+- **资源文件**：`.dico` 字典条目、`.CATNls`/`.CATRsc` 消息目录、BMP 图标生成（22×22 Normal + 32×32 Large，抗锯齿，按工程领域映射）。
 - **Imakefile.mk**：正确的 `BUILT_OBJECT_TYPE`、`LINK_WITH` 依赖、前置框架声明。
 
-每个生成的组件包含 CAA 要求的全部 8+ 个跨目录文件：`LocalInterfaces/*.h`、`src/*.cpp`、`CNext/code/dictionary/*.dico`、`CNext/resources/msgcatalog/*.CATNls`、模块 `Imakefile.mk`。
+每个生成的组件包含 CAA 要求的跨目录文件：`LocalInterfaces/*.h`、`src/*.cpp`、`CNext/code/dictionary/*.dico`、`CNext/resources/msgcatalog/*.CATNls`、模块 `Imakefile.mk`。
 
 ### 构建与运行时
 
-- **mkmk 集成**：增量构建（`mkmk -u`）、全量重建、多线程编译、解析后的错误输出。
+- **mkmk 集成**：增量构建（`mkmk -u`）、全量/清理重建、多线程编译，并支持 GBK 感知的编译器输出解码（`_decode_mkmk_output`）。
+- **构建前静态门禁（`build_gate.py`）**：在调用 `mkmk` 前对照 `MethodIndex` / `HeaderMap` 检查头文件、包含与虚构 API 调用。
 - **前置依赖引擎**：自动 `IdentityCard.xml` 框架依赖解析与 `mkGetPreq` 工作区填充。
-- **Runtime View 装配**：自动化 `mkCreateRuntimeView` 生成 `win_b64` 运行时树。
-- **带工作区启动 CATIA**：`run.py <workspace>` 通过 `mkrun` 设置 `CATDLLPath` / `CATDictionaryPath` / `CATMsgCatalogPath`。裸跑 `CATSTART.exe` 启动的 CATIA 不加载任何自定义 CAA DLL——看结果里的 `runtime_view_mounted`，不要只看 `status=started`。
+- **OSM 特征目录编译**：将 `.osm` 编译为 `.CATfct` 并同步 Runtime View（`--compile-catalogs`）。
+- **Runtime View 装配**：自动化 `mkCreateRuntimeView` 生成 `win_b64` 运行时树（`cade rv [workspace]`）。
+- **带工作区启动 CATIA**：`run.py <workspace>` 走 `tck_init → mkinit → mkrun` 链路并设置 `CATDLLPath` / `CATDictionaryPath` / `CATMsgCatalogPath`。裸跑 `CATSTART.exe` 启动的 CATIA 不加载任何自定义 CAA DLL——看结果里的 `runtime_view_mounted`，不要只看 `status=started`。
 - **编译型 CAA Batch**：`run_caa_batch` 通过 `CATBatch.exe` 运行描述符驱动的 `batchmain` 库，带预检（描述符、DLL、导出表、输入文件）。
 
 ### 静态分析与影响评估
@@ -60,13 +62,23 @@ CADE 把碎片化的 CAA 开发流程（RADE 向导、手动拼装文件、翻�
 - **工作区拓扑扫描**：从 `IdentityCard.xml`、`.dico` 字典、`Imakefile.mk` 解析 Framework/Module/Interface/Component 关系。
 - **API 真实性校验**：对照官方 CATIA B28 SDK 头文件核实 CAA API 用法——防止 AI 幻觉出不存在的宏、类和方法签名。
 - **依赖图**：模块间依赖可视化，支持 Mermaid 导出。
-- **影响面分析**：重构前识别所有受影响文件、字典条目和调用方。
+- **影响面分析**：重构前识别受影响文件、字典条目和调用方。
 
 ### 修复与重构
 
 - **ChangeSet 机制**：所有破坏性操作在写盘前生成预览，带备份的可逆回滚。
 - **字典感知重构**：重命名命令或接口时，原子操作同步更新 `.dico` 条目、NLS 目录和头文件包含。
 - **自动修复计划**：针对常见 CAA 配置错误（缺前置依赖、宏用法错误、字典引用断裂）的定向修复。
+
+### 安全、编码与治理保证
+
+CADE 将静默数据损坏和虚构 API 视为一等缺陷：
+
+- **严格文本编码**：将 `Simplified_Chinese/` 与 `Chinese/` 下的 `.CATNls` 视为 GBK；生产读写回写、模板、诊断、校验和扫描路径已消除有损 `errors="replace"`；`ChangeSet.apply()` 统一采用字节级 `write_bytes` 写入，编码失败时直接报错而不截断目标文件。
+- **真实溯源与后验阻断**：`cade edit-logic` 在写入前采集真实的文件 SHA256 `baseline`，且后验验证失败时阻断写入 `.cade/intent/` 意图声明。
+- **意图闸门（git commit-msg）**：对暂存的受控资产（`.cpp`/`.h`/`.dico`/`.CATNls`/`.CATRsc`/`Imakefile.mk`/`IdentityCard.xml`，以及自仓库中的 `templates/**`）要求显式声明（`CADE-Intent:` trailer 或 `.cade/intent/*.json`）。
+- **诚实能力边界**：`capabilities.yaml` 当前登记 **32** 个能力；未经 B28 核实或已证实虚构 API 的路径主动拒接而非猜代码（例如 `create_feature` 返回 `action: "do_not_fix"`，`create_extension` 仅放行已验证的 `CATIVisu`/`CATI3DGeoVisu` 实现）。
+- **安全镜像部署**：向工作区 `.agents/` 影子副本镜像同步时，排除可变 `cache/` 子树以免删除/覆盖运行时日志，仅同步顶层静态索引（`*.json`、`*.pickle`）并排除 `runtime.json` 与 `runtime_view.json`。
 
 ### 知识体系
 
@@ -120,18 +132,21 @@ cp -r ./CADE/.agents /d/你的CAA工程目录/
 cp ./CADE/AGENTS.md /d/你的CAA工程目录/
 ```
 
-工程根目录的 `AGENTS.md` 是必须的——它告诉 AI Agent 使用 CADE 的工具链，而不是猜测 CAA 代码模式。
+工程根目录的 `AGENTS.md` 用于告诉 AI Agent 使用 CADE 的工具链，而不是猜测 CAA 代码模式。
 
 ### 第 3 步：安装 Git Hooks（每个 clone 一次）
 
-```bash
-cd D:\你的CAA工程目录
-sh scripts/install-git-hooks.sh
-```
+两套 hook 对应不同仓库：
 
-安装两个 hook：
-- `pre-commit`：提醒你为受控资产变更声明意图（不阻断）。
-- `commit-msg`：对暂存的 `.cpp`/`.h`/`.dico`/`.CATNls`/`Imakefile.mk` 文件强制要求 `CADE-Intent:` trailer。
+```bash
+# A) CADE 仓库自身：pre-push 静态审计（运行 scripts/static_audit.py）
+cd D:/DevTools/CADE
+sh scripts/install-git-hooks.sh
+
+# B) 你的 CAA 工作区：pre-commit 提示 + commit-msg CADE-Intent 闸门
+python .agents/skills/catia-caa-dev/tools/check_intent.py \
+    --install-hooks --workspace "D:/你的CAA工程目录"
+```
 
 ### 第 4 步：验证环境检测
 
@@ -152,7 +167,7 @@ python .agents/skills/catia-caa-dev/skills/env.py
 ### 第 6 步：验证安装
 
 ```bash
-# 快速测试套件（84 个套件，约 100 秒，不需要 CATIA）
+# 快速测试套件（84 个套件，约 150 秒，不需要 CATIA）
 python .agents/skills/catia-caa-dev/tests/test_master.py --quick
 
 # 静态审计（交叉引用 + 深度审计，不需要 CATIA）
@@ -161,16 +176,16 @@ python scripts/static_audit.py
 
 两个都应报告 100% 通过。如果不通过，最常见原因是 CATIA 安装路径缺失或配置错误。
 
-### 第 7 步：带工作区启动 CATIA
+### 第 7 步：创建 Runtime View 并启动 CATIA
 
 ```bash
 python .agents/skills/catia-caa-dev/skills/run.py D:/你的CAA工程目录
 ```
 
-检查 JSON 输出中的 `"runtime_view_mounted": true`。如果显示 `false`，说明工作区 Runtime View 尚未创建——先运行：
+检查 JSON 输出中的 `"runtime_view_mounted": true`。如果显示 `false`，先创建工作区 Runtime View：
 
 ```bash
-python .agents/skills/catia-caa-dev/skills/build.py D:/你的CAA工程目录 --rv
+python .agents/skills/catia-caa-dev/skills/cade.py rv D:/你的CAA工程目录
 ```
 
 ---
@@ -205,8 +220,10 @@ AnalysisModule.m/
 ### 构建
 
 ```bash
-python .agents/skills/catia-caa-dev/skills/build.py D:/你的CAA工程目录/YourModule.m
+python .agents/skills/catia-caa-dev/skills/build.py D:/你的CAA工程目录 --timeout 900
 ```
+
+> 说明：可用 `--module <Module.m>` 指定目标模块，但若同一工作区存在其他已修改模块，`mkmk -u` 仍可能按工作区增量链接它们；可用 `--compile-catalogs` 仅重新编译 `.osm → .CATfct` 而不跑 `mkmk`。
 
 ### 运行
 
@@ -217,17 +234,26 @@ python .agents/skills/catia-caa-dev/skills/run.py D:/你的CAA工程目录
 ### CLI 参考
 
 ```text
-cade develop "<需求>" [--preview]              # 完整管线：意图 → 代码
-cade build [工作区] [--full|--clean]           # mkmk 构建
-cade run [工作区] [--stop|--macro]             # CATIA 运行时
-cade batch <参数.xml> [--dry-run]              # 编译型 CAA Batch (CATBatch)
-cade edit-logic --file <路径> --reason "..."   # 登记手动代码编辑
-cade analyze [工作区] [--modules|--deps]       # 工作区分析
-cade diagnose [工作区]                         # 诊断问题
-cade fix [工作区]                              # 自动修复
-cade verify [模块]                             # 定向验证
-cade rollback --id <id>                        # 回滚变更集
-cade refactor rename <旧名> <新名> --module <m> # 重命名并更新字典
+cade develop "<需求>" [--preview]                    # 完整管线：意图 → 代码
+cade build [工作区] [--full|--clean]                 # mkmk 构建
+cade dev <工作区>                                    # 构建 + 启动一体化
+cade run [工作区] [--stop|--macro|--status]          # CATIA 运行时
+cade batch <参数.xml> [ws] [--dry-run]               # 编译型 CAA Batch (CATBatch)
+cade rv [工作区]                                     # 创建 Runtime View
+cade edit-logic --file <路径> --reason "..."         # 登记手动代码编辑（baseline + 后验）
+cade analyze [工作区] [--modules|--deps|--graph]     # 工作区分析与 Mermaid 依赖图
+cade diagnose [工作区]                               # 诊断问题
+cade fix [工作区]                                    # 诊断 + 自动修复
+cade verify [模块]                                   # 定向代码与 UI 验证
+cade feedback <模块> --symptom "..."                 # 记录运行时现象反馈
+cade validate [工作区]                               # 校验工作区
+cade prereq <add|remove|list|validate|suggest|init> ...  # IdentityCard 前置依赖管理
+cade icon <名称> [选项]                              # 生成/部署 22x22 与 32x32 图标
+cade refactor rename <旧名> <新名> --module <m>      # 重命名并更新字典
+cade rollback [--list|--id <id>]                     # 查看或回滚变更集
+cade plan <类型> <名称> <模块> [--fw fw]             # 生成开发计划
+cade impact <实体> <类型> <操作>                     # 影响面分析
+cade test [--quick]                                  # 运行测试套件
 ```
 
 ---
@@ -237,9 +263,13 @@ cade refactor rename <旧名> <新名> --module <m> # 重命名并更新字典
 CADE 通过自动化测试套件维护质量门禁：
 
 - **静态验证**：C++ 语法、头文件包含、宏展开、Imakefile 定义——不需要编译器。
-- **架构契约**：分层隔离、统一检索门面访问、模块边界强制。
+- **编码完整性**：严格 GBK/UTF-8 往返、编码失败零截断以及 `Simplified_Chinese`/`Chinese` 目录检查（`test_text_encoding.py`）。
+- **架构契约**：分层隔离、统一检索门面访问、模块边界强制以及意图闸门自仓库判据测试。
 - **故障注入**：清单损坏、构建中断、操作异常时的恢复能力。
-- **生命周期验证**：端到端 CAA 构建（`mkmk`）和 CATIA 运行时启动（`CNEXT`）。
+- **生命周期验证（`Int-1`，`test_build_and_run.py`）**：
+  - **Tier A**：环境检测、命令生成、输出解析与进程管理。
+  - **Tier B**（通过 `CADE_REAL_WORKSPACE` 显式启用）：真实 `mkmk` 增量构建与 DLL 刷新校验；仅通过 `os.utime` 推进源文件 `mtime` 并在结束后恢复，不改写文件字节。
+  - **Tier C**：真实 CATIA 启停生命周期（`CNEXT`）。
 
 ```bash
 # 快速套件（84 个套件，跳过 CATIA 启动）

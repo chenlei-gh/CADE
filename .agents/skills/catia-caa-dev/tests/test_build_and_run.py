@@ -195,17 +195,17 @@ else:
 
         # An incremental build with zero source changes legitimately does
         # NOT touch any DLL (mkmk has nothing to recompile). To make the
-        # 'DLL refreshed' check meaningful, touch one real source file's
-        # mtime forward so mkmk sees it as changed, then restore it after.
+        # 'DLL refreshed' check meaningful, bump one real source file's
+        # mtime forward without rewriting its bytes, then restore it after.
         touched_src = None
+        orig_times = None
         src_files = list(real_ws.glob("*.edu/*.m/src/*.cpp"))
         if src_files:
             touched_src = src_files[0]
-            _orig_content = touched_src.read_text(encoding="utf-8", errors="replace")
-            touched_src.write_text(_orig_content, encoding="utf-8")
-            import time as _time
-            _time.sleep(1)
-            touched_src.touch()
+            st = touched_src.stat()
+            orig_times = (st.st_atime, st.st_mtime)
+            new_mtime = max(time.time(), st.st_mtime + 2.0)
+            os.utime(touched_src, (st.st_atime, new_mtime))
 
         try:
             # Exercise the real named helper (not a raw flag string) so this
@@ -244,6 +244,12 @@ else:
             check_b("4.5.6 at least one DLL refreshed", refreshed, f"dlls={list(after_mtimes)}")
         except Exception as e:
             check_b("4.5.2 incremental_build()", False, str(e)[:100])
+        finally:
+            if touched_src is not None and orig_times is not None:
+                try:
+                    os.utime(touched_src, orig_times)
+                except OSError:
+                    pass
 
     # Fold Tier B results into the main tally so they count in the suite total.
     total += tier_b_total
