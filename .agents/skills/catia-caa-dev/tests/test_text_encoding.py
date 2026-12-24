@@ -665,6 +665,48 @@ def main():
             and "-a -nobuild" in kernel_mod.ALLOWED_BUILD_OPTIONS,
             str(sorted(kernel_mod.ALLOWED_BUILD_OPTIONS)),
         )
+
+        # 7.10 check_nls_conventions ignores pure symbols & version literals, keeps real labels/acronyms
+        nls_filter_ws = tmp_root / "nls_filter_ws"
+        flt_src = nls_filter_ws / "Fw.edu" / "Mod.m" / "src"
+        flt_src.mkdir(parents=True, exist_ok=True)
+        (flt_src / "FltDlg.cpp").write_text(
+            '#include "CATDlgDialog.h"\n'
+            'SetTitle("+");\n'
+            'SetTitle("-");\n'
+            'SetTitle("v3.9.2");\n'
+            'SetTitle("V1.0-beta1");\n'
+            'SetTitle("123");\n'
+            'SetTitle("...");\n'
+            'SetTitle("   ");\n'
+            'SetTitle("BOM");\n'
+            'SetTitle("View");\n'
+            'SetTitle("Version 3");\n'
+            'SetTitle("vMode");\n'
+            'SetTitle("确定");\n',
+            encoding="utf-8",
+        )
+        # 7.11 check_nls_conventions ignores 0-byte / whitespace / BOM-only .CATNls in missing_zh
+        flt_msg = nls_filter_ws / "Fw.edu" / "CNext" / "resources" / "msgcatalog"
+        flt_msg.mkdir(parents=True, exist_ok=True)
+        (flt_msg / "Empty.CATNls").write_bytes(b"")
+        (flt_msg / "Spaces.CATNls").write_bytes(b"  \r\n\t\n")
+        (flt_msg / "BomOnly.CATNls").write_bytes(b"\xef\xbb\xbf  \n")
+        (flt_msg / "NonEmpty.CATNls").write_text('Title = "Hello";\n', encoding="utf-8")
+
+        flt_res = nls_conv.scan_workspace(nls_filter_ws)
+        flt_titles = [x["literal"] for x in flt_res["hardcoded_settitle"]]
+        flt_missing = [Path(x["file"]).name for x in flt_res["missing_zh"]]
+        ck(
+            "check_nls_conventions ignores symbols/versions and keeps acronyms/labels",
+            flt_titles == ["BOM", "View", "Version 3", "vMode", "确定"],
+            str(flt_titles),
+        )
+        ck(
+            "check_nls_conventions ignores empty/BOM-only .CATNls in missing_zh",
+            flt_missing == ["NonEmpty.CATNls"],
+            str(flt_missing),
+        )
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 

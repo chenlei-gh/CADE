@@ -11,7 +11,10 @@ tools stay English-only in a Chinese CATIA session:
   2. Hardcoded `SetTitle("literal")` in dialog source — overrides CATIA's
      automatic NLS lookup. Correct: zero-code NLS via control-path keys
      (`FrameId.LabelId.Title`) in the dialog's own `<ClassName>.CATNls`.
-  3. English catalogs without a `Simplified_Chinese/` counterpart.
+     Pure symbols/numbers and version literals (e.g. `"+"`, `"-"`, `"v3.9.2"`)
+     are ignored; semantic acronyms like `"BOM"` remain reported.
+  3. English catalogs without a `Simplified_Chinese/` counterpart
+     (0-byte / whitespace-only empty `.CATNls` files are ignored).
 
 Usage:
     python check_nls_conventions.py <workspace_path>          # report only
@@ -34,6 +37,29 @@ from utils import read_text_strict
 SET_TITLE_RE = re.compile(r'SetTitle\s*\(\s*(?:CATUnicodeString\s*\(\s*)?"([^"]+)"')
 # Lines that are commented out should not be flagged
 COMMENT_RE = re.compile(r"^\s*(//|\*)")
+# Version strings like "v3.9.2", "V1.0", "v2.1.0-beta1"
+VERSION_LITERAL_RE = re.compile(r"^[vV]\d+(?:\.\d+)*(?:[-+._][0-9A-Za-z]+)*$")
+
+
+def _is_non_localizable_title(literal: str) -> bool:
+    """Return True for pure symbols/digits/whitespace or version literals."""
+    s = literal.strip()
+    if not s or not any(ch.isalpha() for ch in s):
+        return True
+    return bool(VERSION_LITERAL_RE.match(s))
+
+
+def _is_empty_catalog(cat: Path) -> bool:
+    """Return True for 0-byte or whitespace/BOM-only .CATNls files."""
+    try:
+        size = cat.stat().st_size
+        if size == 0:
+            return True
+        if size <= 64:
+            return not cat.read_bytes().lstrip(b"\xef\xbb\xbf").strip()
+    except OSError:
+        return False
+    return False
 
 
 # Directories that are never actionable sources: CADE backups and the
@@ -87,7 +113,7 @@ def scan_workspace(ws: Path) -> dict:
                 if COMMENT_RE.match(line):
                     continue
                 m = SET_TITLE_RE.search(line)
-                if m:
+                if m and not _is_non_localizable_title(m.group(1)):
                     issues["hardcoded_settitle"].append(
                         {"file": str(cpp), "line": i, "literal": m.group(1)}
                     )
@@ -103,6 +129,8 @@ def scan_workspace(ws: Path) -> dict:
         for en_cat in msg.glob("*.CATNls"):
             if en_cat.stem.endswith("_Chinese"):
                 continue  # already reported in #1
+            if _is_empty_catalog(en_cat):
+                continue
             if not (zh_dir / en_cat.name).exists():
                 issues["missing_zh"].append(
                     {
