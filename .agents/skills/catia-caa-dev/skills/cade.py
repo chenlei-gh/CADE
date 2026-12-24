@@ -923,8 +923,8 @@ def cmd_icon(args):
     """
     if not args:
         print("Usage: cade icon <name> [--deploy <framework_path>] [--stem <stem>]")
-        print("                 [--metaphor <stamp_clock|part_to_asm|bom_table|color_swatch|name_card|cube_solid>]")
-        print("                 [--badge <plus|pencil|refresh|check|search>] [--image <path>] [--out-dir <dir>]")
+        print("                 [--metaphor <stamp_clock|part_to_asm|bom_table|color_swatch|name_card|notch_pocket|cube_solid>]")
+        print("                 [--badge <plus|pencil|refresh|check|search|analyze|export|import>] [--image <path>] [--out-dir <dir>]")
         return 1
 
     from icon_studio import generate_icon, deploy_icon
@@ -951,7 +951,7 @@ def cmd_icon(args):
             asset_dir=Path(out_dir) if out_dir else None,
         )
         print(f"Icon Deploy Result: {res.get('status', 'FAIL')}")
-        print(json.dumps(res, indent=2, ensure_ascii=False))
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
         return 0 if res.get("status") in ("SUCCESS", "PASS") else 1
     else:
         actual_stem = stem or (name if name.startswith("I_") else f"I_CADE{name.replace(' ', '')}")
@@ -963,11 +963,21 @@ def cmd_icon(args):
             out_dir=Path(out_dir) if out_dir else None,
         )
         print(f"Icon Generation Result: {res.get('status', 'FAIL')}")
-        manifest = res.get("manifest", {})
-        lint = manifest.get("lint_22", {})
-        print(json.dumps(lint, indent=2, ensure_ascii=False))
+        manifest = res.get("manifest") or {}
+        if res.get("status") == "PASS":
+            print(json.dumps(manifest.get("lint_22", {}), indent=2, ensure_ascii=False))
+            return 0
         # The gate has no WARN state: anything but PASS is a blocked asset.
-        return 0 if res.get("status") == "PASS" else 1
+        # Report every failing layer (reason / lint_22 / lint_32 / lint_png) so
+        # failures outside 22px are never masked.
+        summary = {}
+        if "reason" in res:
+            summary["reason"] = res["reason"]
+        for key in ("lint_22", "lint_32", "lint_png"):
+            if key in manifest:
+                summary[key] = manifest[key]
+        print(json.dumps(summary, indent=2, ensure_ascii=False, default=str))
+        return 1
 
 
 # ─── Refactor ─────────────────────────────────────────────────────

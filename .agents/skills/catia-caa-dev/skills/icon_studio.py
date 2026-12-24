@@ -43,7 +43,9 @@ Key Capabilities:
 
 import json
 import math
+import re
 import shutil
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -576,9 +578,33 @@ def _render_master_cube_solid(canvas_size: int = MASTER_SIZE,
     return img
 
 
+def _render_master_notch_pocket(canvas_size: int = MASTER_SIZE,
+                                face_color: Tuple[int, int, int] = FACE_GOLD) -> Image.Image:
+    """PartDesign Pocket/Cavity Metaphor: isometric solid with recessed top pocket."""
+    img = _render_master_cube_solid(canvas_size=canvas_size, face_color=face_color)
+    d = ImageDraw.Draw(img)
+
+    # Outer pocket rim on top face
+    outer = [(150, 180), (256, 120), (362, 180), (256, 240)]
+    # Inner bottom floor pushed down inside the cavity
+    floor = [(186, 206), (256, 166), (326, 206), (256, 238)]
+    left_wall = [outer[0], outer[1], (256, 166), floor[0]]
+    right_wall = [outer[1], outer[2], floor[2], (256, 166)]
+
+    _draw_gradient_polygon(img, left_wall, (80, 88, 108, 255), (52, 58, 76, 255))
+    _draw_gradient_polygon(img, right_wall, (118, 126, 145, 255), (76, 84, 102, 255))
+    d.polygon(floor, fill=(46, 52, 68, 255))
+    d.polygon(outer, outline=CATIA_INK + (255,), width=5)
+    d.line([outer[1], (256, 166)], fill=CATIA_INK + (255,), width=4)
+    d.line([outer[0], floor[0]], fill=(220, 226, 238, 170), width=2)
+    d.line([outer[2], floor[2]], fill=(220, 226, 238, 170), width=2)
+    return img
+
+
 def _render_master_from_image(input_image_path: Path, canvas_size: int = MASTER_SIZE) -> Image.Image:
     """Remaster any external image/logo into an Ultra-HD Master asset."""
-    src = Image.open(input_image_path).convert("RGBA")
+    with Image.open(input_image_path) as _raw:
+        src = _raw.convert("RGBA")
     w, h = src.size
 
     # Fit into safe zone (65% canvas edge to prevent edge collisions)
@@ -903,6 +929,39 @@ def _render_pixel_cube_solid(size: int, bg_color: Tuple[int, int, int]) -> Image
     return g.result()
 
 
+def _render_pixel_notch_pocket(size: int, bg_color: Tuple[int, int, int]) -> Image.Image:
+    """Isometric engineering solid with a recessed dark pocket on the top face."""
+    g = _PixelGrid(size, bg_color)
+    large = size >= 32
+    if large:
+        top = [(15.5, 1), (31, 9), (15.5, 17), (1, 9)]
+        bottom, left_bottom, right_bottom = (15.5, 31), (1, 23), (31, 23)
+        outer = [(8, 9), (15.5, 5), (23, 9), (15.5, 13)]
+        inner_top = (15.5, 8.5)
+    else:
+        top = [(10.5, 1), (21, 6), (10.5, 11), (1, 6)]
+        bottom, left_bottom, right_bottom = (10.5, 21), (1, 16), (20, 16)
+        outer = [(6, 6), (10.5, 3.5), (15, 6), (10.5, 8.5)]
+        inner_top = (10.5, 6)
+
+    left = [top[3], top[2], bottom, left_bottom]
+    right = [top[2], top[1], right_bottom, bottom]
+    g.solid(left, PIXEL_GOLD_LEFT)
+    g.solid(right, PIXEL_GOLD_RIGHT)
+    g.solid(top, FACE_GOLD)
+
+    # Recessed pocket walls and dark floor inside the top face.
+    g.solid([outer[0], outer[1], inner_top, outer[3]], PIXEL_STEEL_SHADE)
+    g.solid([outer[1], outer[2], outer[3], inner_top], PIXEL_STEEL_DEEP)
+    g.outline(outer)
+    g.line([outer[1], inner_top])
+
+    g.outline([top[0], top[1], right_bottom, bottom, left_bottom, top[3]])
+    g.line([top[3], top[2], top[1]])
+    g.line([top[2], bottom])
+    return g.result()
+
+
 def _render_pixel_from_image(input_image_path: Path, size: int,
                             bg_color: Tuple[int, int, int]) -> Image.Image:
     """Remaster an external logo at final size onto the pixel grid.
@@ -912,7 +971,8 @@ def _render_pixel_from_image(input_image_path: Path, size: int,
     gradient has no chance of holding a hard contour at 22px -- the gate would
     reject it, and rightly so.
     """
-    src = Image.open(input_image_path).convert("RGBA")
+    with Image.open(input_image_path) as _raw:
+        src = _raw.convert("RGBA")
     # Trim the source's own transparent padding first. Most exported logos are
     # drawn inside a square canvas with margin baked in; scaling that canvas to
     # the content box preserved the padding and left the subject at 15x15 on a
@@ -934,30 +994,18 @@ def _render_pixel_from_image(input_image_path: Path, size: int,
     new_h = max(1, int(round(h * ratio)))
     resized = src.resize((new_w, new_h), Image.Resampling.BOX)
     alpha = resized.split()[-1].point(lambda a: 255 if a >= 128 else 0)
+    # Posterize straight RGB before compositing with the binary alpha mask so
+    # semi-transparent edge pixels (128 <= alpha < 255) never blend with bg_color
+    # into a grey halo ring.
+    levels = 3 if size <= 22 else 4
+    rgb_post = Image.eval(
+        resized.convert("RGB"),
+        lambda v: round(v * (levels - 1) / 255.0) * 255 // (levels - 1),
+    )
 
     img = _new_pixel_canvas(size, bg_color)
     ox, oy = (size - new_w) // 2, (size - new_h) // 2
-    img.paste(resized, (ox, oy), resized)
-
-    # Flatten the tonal ramp into a few hard bands so contours stay crisp.
-    # Above ~4 levels the adjacent bands land within SHARP_EDGE_DELTA of each
-    # other, which reads as a soft ramp again and fails the contour gate.
-    levels = 3 if size <= 22 else 4
-    img = Image.eval(img, lambda v: round(v * (levels - 1) / 255.0) * 255 // (levels - 1))
-
-    # Re-apply the *original* transparency: only pixels the source declared
-    # transparent go back to the mask colour. Matching by colour would eat the
-    # subject whenever it happens to share a hue with the background.
-    px = img.load()
-    ap = alpha.load()
-    for y in range(size):
-        for x in range(size):
-            ax, ay = x - ox, y - oy
-            if 0 <= ax < new_w and 0 <= ay < new_h:
-                if ap[ax, ay] == 0:
-                    px[x, y] = tuple(bg_color)
-            else:
-                px[x, y] = tuple(bg_color)
+    img.paste(rgb_post, (ox, oy), alpha)
     return img
 
 
@@ -1000,11 +1048,20 @@ def _overlay_pixel_badge(img: Image.Image, badge_name: str) -> Image.Image:
     elif badge_name in ("check", "verify", "validate"):
         d.line([(cx - arm, cy), (cx - arm * 0.2, cy + arm)], fill=PIXEL_GREEN, width=thick)
         d.line([(cx - arm * 0.2, cy + arm), (cx + arm, cy - arm)], fill=PIXEL_GREEN, width=thick)
-    elif badge_name in ("search", "find"):
+    elif badge_name in ("search", "find", "analyze"):
         d.ellipse([cx - arm, cy - arm, cx + arm * 0.3, cy + arm * 0.3],
                   outline=PIXEL_BLUE, width=thick)
         d.line([(cx + arm * 0.3, cy + arm * 0.3), (cx + arm, cy + arm)],
                fill=CATIA_INK, width=thick)
+    elif badge_name in ("export", "import"):
+        going_out = badge_name == "export"
+        tip_x = cx + (arm if going_out else -arm)
+        tail_x = cx - (arm if going_out else -arm)
+        d.line([(tail_x, cy), (tip_x, cy)], fill=PIXEL_BLUE, width=thick)
+        head_base = tip_x - (u(2.0) if going_out else -u(2.0))
+        d.polygon([(tip_x + (u(0.6) if going_out else -u(0.6)), cy),
+                   (head_base, cy - u(2.2)), (head_base, cy + u(2.2))],
+                  fill=PIXEL_BLUE, outline=CATIA_INK)
     else:
         d.line([(cx - arm, cy), (cx + arm, cy)], fill=PIXEL_GREEN, width=thick)
         d.line([(cx, cy - arm), (cx, cy + arm)], fill=PIXEL_GREEN, width=thick)
@@ -1017,7 +1074,7 @@ PIXEL_RENDERERS = {
     "bom_table": _render_pixel_bom_table,
     "color_swatch": _render_pixel_color_swatch,
     "name_card": _render_pixel_name_card,
-    "notch_pocket": _render_pixel_cube_solid,
+    "notch_pocket": _render_pixel_notch_pocket,
     "cube_solid": _render_pixel_cube_solid,
 }
 
@@ -1139,38 +1196,73 @@ def _quantize_to_catia_bmp(rgba: Image.Image, out_size: int = 22,
     for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
         px[x, y] = tuple(bg_color)
 
-    # 4. Reduce to (foreground budget + one background slot), dither disabled.
-    quant = flat_src.quantize(colors=max(2, min(256, max_colors + 1)),
-                              method=Image.Quantize.MEDIANCUT,
-                              dither=Image.Dither.NONE)
-    raw_palette = quant.getpalette() or []
+    # 4. Track exact background pixels, then quantize *only* foreground colours
+    #    into `max_colors` slots so MEDIANCUT never averages background border
+    #    pixels with nearby foreground pixels (which punches transparent holes).
+    flat_rgb = list(flat_src.get_flattened_data()) if hasattr(flat_src, "get_flattened_data") else list(flat_src.getdata())
+    bg_tuple = tuple(bg_color)
+    is_bg = [p == bg_tuple for p in flat_rgb]
+    fg_only = [p for p, b in zip(flat_rgb, is_bg) if not b]
 
-    # 5. Rebuild palette with index 0 pinned to the declared background colour;
-    #    any palette entry that is effectively the background folds into 0.
     new_palette = [bg_color[0], bg_color[1], bg_color[2]]
-    idx_map: Dict[int, int] = {}
-    cur_idx = 1
-    for i in range(0, len(raw_palette), 3):
-        color = (raw_palette[i], raw_palette[i + 1], raw_palette[i + 2])
-        if all(abs(color[j] - bg_color[j]) <= 2 for j in range(3)):
-            idx_map[i // 3] = 0
-        elif cur_idx <= max_colors:
-            new_palette.extend(color)
-            idx_map[i // 3] = cur_idx
-            cur_idx += 1
-        else:
-            idx_map[i // 3] = 0
+    out_data = [0] * len(flat_rgb)
+
+    if fg_only:
+        fg_strip = Image.new("RGB", (len(fg_only), 1))
+        fg_strip.putdata(fg_only)
+        quant = fg_strip.quantize(colors=max(1, min(255, max_colors)),
+                                  method=Image.Quantize.MEDIANCUT,
+                                  dither=Image.Dither.NONE)
+        raw_palette = quant.getpalette() or []
+        src_data = list(quant.get_flattened_data()) if hasattr(quant, "get_flattened_data") else list(quant.getdata())
+
+        # 5. Rebuild palette with index 0 pinned to the declared background;
+        #    foreground entries that collapse to bg_color are redirected to the
+        #    nearest distinct foreground colour instead of index 0.
+        idx_map: Dict[int, int] = {}
+        fg_entries: List[Tuple[int, Tuple[int, int, int]]] = []
+        deferred: List[Tuple[int, Tuple[int, int, int]]] = []
+        cur_idx = 1
+        for raw_i in sorted(set(src_data)):
+            base = raw_i * 3
+            if base + 3 > len(raw_palette):
+                continue
+            color = (raw_palette[base], raw_palette[base + 1], raw_palette[base + 2])
+            if all(abs(color[j] - bg_color[j]) <= 2 for j in range(3)) or cur_idx > max_colors:
+                deferred.append((raw_i, color))
+            else:
+                new_palette.extend(color)
+                idx_map[raw_i] = cur_idx
+                fg_entries.append((cur_idx, color))
+                cur_idx += 1
+
+        for raw_i, color in deferred:
+            if fg_entries:
+                idx_map[raw_i] = min(
+                    fg_entries,
+                    key=lambda item: sum((item[1][c] - color[c]) ** 2 for c in range(3)),
+                )[0]
+            else:
+                # Every foreground pixel was effectively bg_color; nudge by 1
+                # channel so it remains visible without colliding with the mask.
+                nudged = (bg_color[0] - 4 if bg_color[0] >= 4 else bg_color[0] + 4,
+                          bg_color[1], bg_color[2])
+                new_palette.extend(nudged)
+                idx_map[raw_i] = cur_idx
+                fg_entries.append((cur_idx, nudged))
+                cur_idx += 1
+
+        fg_pos = 0
+        for i, b in enumerate(is_bg):
+            if not b:
+                out_data[i] = idx_map[src_data[fg_pos]]
+                fg_pos += 1
 
     while len(new_palette) < 768:
         new_palette.extend(bg_color)
 
-    if hasattr(quant, "get_flattened_data"):
-        src_data = quant.get_flattened_data()
-    else:
-        src_data = list(quant.getdata())
-
     remapped = Image.new("P", (out_size, out_size), 0)
-    remapped.putdata([idx_map.get(val, 0) for val in src_data])
+    remapped.putdata(out_data)
     remapped.putpalette(new_palette)
 
     # 6. Re-assert the mask corners after remapping.
@@ -1519,8 +1611,13 @@ class UniversalIconStudio:
                     "manifest": {}, "files": {}}
 
         # 1. Resolve metaphor/badge, then render the 512 design master
-        if input_image and Path(input_image).is_file():
-            master_rgba = _render_master_from_image(Path(input_image), MASTER_SIZE)
+        if input_image is not None:
+            input_path = Path(input_image)
+            if not input_path.is_file():
+                return {"status": "FAIL",
+                        "reason": f"input_image not found: {input_path}",
+                        "manifest": {}, "files": {}}
+            master_rgba = _render_master_from_image(input_path, MASTER_SIZE)
             target_metaphor = metaphor or "cube_solid"
             target_badge = badge
         else:
@@ -1534,7 +1631,7 @@ class UniversalIconStudio:
                 "bom_table": _render_master_bom_table,
                 "color_swatch": _render_master_color_swatch,
                 "name_card": _render_master_name_card,
-                "notch_pocket": _render_master_cube_solid,
+                "notch_pocket": _render_master_notch_pocket,
                 "cube_solid": _render_master_cube_solid,
             }
             master_rgba = master_renderers.get(target_metaphor, _render_master_cube_solid)(MASTER_SIZE)
@@ -1544,6 +1641,7 @@ class UniversalIconStudio:
         # 2. Export large PNGs (documentation / high-DPI UI only)
         emitted_files: Dict[str, Any] = {}
         png_lint: Dict[str, Any] = {}
+        master_rgba = _clear_transparent_rgb(master_rgba)
         for sz, suffix, _desc in EXPORT_SPECS:
             png_name = f"{stem}{suffix}"
             png_path = dest_dir / png_name
@@ -1667,33 +1765,20 @@ class UniversalIconStudio:
             f"i_{tool_key}",
         }
 
-        def _decl_prefix(line: str) -> Optional[str]:
-            """Return `<Header>.<Id>` for an `....Icon.Normal = "x";` line."""
-            if ".Icon." not in line:
-                return None
-            return line.split(".Icon.")[0]
+        rsc_icon_re = re.compile(
+            r'^(\s*)([^=\s]+)\.Icon\.(Normal|Large)(\s*=\s*"([^"]*)"\s*;)(.*)$'
+        )
 
-        def _ref_of(line: str) -> Optional[str]:
-            """Return the icon stem a declaration line points at."""
-            _, sep, tail = line.partition("=")
-            if not sep:
-                return None
-            return tail.strip().rstrip(";").strip().strip('"')
-
-        def _owns(line: str) -> bool:
+        def _owns(prefix: str, ref: str) -> bool:
             """True when the declaration belongs to this tool.
 
             Ownership is decided by the header prefix (production files look
             like `CAADateStampCmdHdr.CAADateStampCmd.Icon.Normal`), falling back
             to the icon reference itself for files whose prefix carries no name.
             """
-            prefix = _decl_prefix(line)
-            if prefix is None:
-                return False
             if tool_key and tool_key in prefix.replace(" ", "").lower():
                 return True
-            ref = _ref_of(line)
-            return ref is not None and ref.lower() in own_refs
+            return ref.lower() in own_refs
 
         if rsc_dir.exists():
             from utils import read_text_with_encoding
@@ -1711,25 +1796,32 @@ class UniversalIconStudio:
 
                 new_lines: List[str] = []
                 found_normal = found_large = touched = False
+                normal_idx: Optional[int] = None
+                normal_indent_prefix: Optional[str] = None
                 for line in content.splitlines():
-                    if _owns(line):
+                    stripped = line.lstrip()
+                    if stripped.startswith(("//", "/*", "*", "#")):
+                        new_lines.append(line)
+                        continue
+                    m = rsc_icon_re.match(line)
+                    if m and _owns(m.group(2), m.group(5)):
+                        indent, prefix, slot, _rhs, _ref, tail = m.groups()
                         touched = True
-                        if ".Icon.Normal" in line:
-                            new_lines.append(line.split(".Icon.Normal")[0] + norm_decl)
+                        if slot == "Normal":
+                            normal_idx = len(new_lines)
+                            normal_indent_prefix = f"{indent}{prefix}"
+                            new_lines.append(f"{indent}{prefix}{norm_decl}{tail}")
                             found_normal = True
                         else:
-                            new_lines.append(line.split(".Icon.Large")[0] + large_decl)
+                            new_lines.append(f"{indent}{prefix}{large_decl}{tail}")
                             found_large = True
                     else:
                         new_lines.append(line)
 
                 # A Large declaration is mandatory for high-DPI toolbars: add
                 # one right after Normal when the file only had Normal.
-                if touched and found_normal and not found_large:
-                    for idx, line in enumerate(new_lines):
-                        if line.endswith(norm_decl):
-                            new_lines.insert(idx + 1, line.split(".Icon.Normal")[0] + large_decl)
-                            break
+                if touched and found_normal and not found_large and normal_idx is not None and normal_indent_prefix is not None:
+                    new_lines.insert(normal_idx + 1, f"{normal_indent_prefix}{large_decl}")
 
                 updated_content = "\n".join(new_lines) + "\n"
                 if touched and updated_content != content:
@@ -1834,10 +1926,12 @@ def main():
             stem=stem,
             metaphor=args.metaphor,
             badge=args.badge,
-            input_image=input_img
+            input_image=input_img,
+            asset_dir=Path(args.out_dir) if args.out_dir else None,
         )
         print(f"Deploy Result: {res['status']}")
-        print(json.dumps(res, indent=2, ensure_ascii=False))
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+        sys.exit(0 if res.get("status") in ("SUCCESS", "PASS") else 1)
     else:
         out_d = Path(args.out_dir) if args.out_dir else ASSETS_DIR
         res = UniversalIconStudio.generate_icon_bundle(
@@ -1845,11 +1939,22 @@ def main():
             metaphor=args.metaphor,
             badge=args.badge,
             input_image=input_img,
-            out_dir=out_d
+            out_dir=out_d,
         )
         print(f"Generation Result: {res['status']}")
         print(f"Emitted to: {out_d}")
-        print(json.dumps(res["manifest"]["lint_22"], indent=2))
+        manifest = res.get("manifest") or {}
+        if res.get("status") == "PASS":
+            print(json.dumps(manifest.get("lint_22", {}), indent=2, ensure_ascii=False))
+            sys.exit(0)
+        summary: Dict[str, Any] = {}
+        if "reason" in res:
+            summary["reason"] = res["reason"]
+        for key in ("lint_22", "lint_32", "lint_png"):
+            if key in manifest:
+                summary[key] = manifest[key]
+        print(json.dumps(summary, indent=2, ensure_ascii=False, default=str))
+        sys.exit(1)
 
 
 if __name__ == "__main__":

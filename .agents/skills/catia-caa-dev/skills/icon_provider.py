@@ -314,9 +314,10 @@ def resolve_generated_stem(command_name: str, hint: Optional[str] = None) -> Opt
 
 
 def resolve_generated_icon(command_name: str, hint: Optional[str] = None, size: int = 22) -> Optional[Path]:
-    """Read-only path to an in-repo generated base BMP (assets/icons/generated/I_CADE*.bmp).
+    """Path to an in-repo generated base BMP (assets/icons/generated/I_CADE*.bmp).
     If size == 32, returns the Large icon variant (I_CADE*_32.bmp).
-    Returns None if not a generated base or file missing on disk."""
+    Auto-produces the bundle via UniversalIconStudio if the file is missing.
+    Returns None if not a generated base or generation failed."""
     stem = resolve_generated_stem(command_name, hint)
     if not stem:
         return None

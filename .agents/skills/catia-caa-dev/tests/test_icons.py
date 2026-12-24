@@ -509,7 +509,8 @@ if off_dir is not None:
           pp.name if pp else "?")
     from PIL import Image as _Img
     im = _Img.open(pp)
-    has_alpha = im.mode == "RGBA" and any(a < 255 for *_, a in im.getdata())
+    _px_iter = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
+    has_alpha = im.mode == "RGBA" and any(a < 255 for *_, a in _px_iter)
     check("PNG transparent background", has_alpha)
 else:
     # No CATIA: placeholder rendering
@@ -1070,6 +1071,130 @@ try:
     check("Kernel live run wrote into the temp dir, not the repo asset tree",
           not (_saved_assets_dir / "I_CADECAADateStamp.bmp").exists()
           or (_tmp_n_dir / "I_CADECAADateStamp.bmp").exists())
+
+    # ── Section O: Icon Studio Audit Regressions ──
+    print("\n" + "=" * 60)
+    print("  O. Icon Studio Audit Regressions")
+    print("=" * 60)
+
+    # O.1 deploy_tool_icon ignores comments and non-Normal/Large .Icon.* keys
+    _o_fw = _tmp_n_dir / "RscEdge.edu"
+    _o_rsc_dir = _o_fw / "CNext" / "resources" / "msgcatalog"
+    _o_rsc_dir.mkdir(parents=True, exist_ok=True)
+    _o_rsc = _o_rsc_dir / "EdgeToolHdr.CATRsc"
+    _o_rsc.write_text(
+        '// EdgeToolHdr.EdgeTool.Icon.Normal = "I_Commented";\n'
+        'EdgeToolHdr.EdgeTool.Icon.Normal = "I_EdgeTool"; // inline\n'
+        'EdgeToolHdr.EdgeTool.Icon.Focused = "I_EdgeTool_F";\n'
+        'EdgeToolHdr.EdgeTool.Icon.Small = "I_EdgeTool_S";\n',
+        encoding="utf-8",
+    )
+    _o_dep = _studio_mod.UniversalIconStudio.deploy_tool_icon(
+        "EdgeTool", _o_fw, stem="I_CADEEdgeTool", asset_dir=_tmp_n_dir / "o_assets"
+    )
+    _o_rsc_out = _o_rsc.read_text(encoding="utf-8")
+    check("O.1 deploy succeeds", _o_dep["status"] == "SUCCESS", str(_o_dep))
+    check("O.1 commented .Icon.Normal untouched",
+          '// EdgeToolHdr.EdgeTool.Icon.Normal = "I_Commented";' in _o_rsc_out, _o_rsc_out)
+    check("O.1 .Icon.Focused untouched",
+          'EdgeToolHdr.EdgeTool.Icon.Focused = "I_EdgeTool_F";' in _o_rsc_out, _o_rsc_out)
+    check("O.1 .Icon.Small untouched",
+          'EdgeToolHdr.EdgeTool.Icon.Small = "I_EdgeTool_S";' in _o_rsc_out, _o_rsc_out)
+    check("O.1 .Icon.Normal updated preserving inline comment",
+          'EdgeToolHdr.EdgeTool.Icon.Normal = "I_CADEEdgeTool"; // inline' in _o_rsc_out, _o_rsc_out)
+    check("O.1 .Icon.Large inserted right after Normal",
+          'EdgeToolHdr.EdgeTool.Icon.Large = "I_CADEEdgeTool_32";' in _o_rsc_out, _o_rsc_out)
+
+    # O.2 missing input_image fails loudly instead of falling back to cube_solid
+    _o_missing = _studio_mod.UniversalIconStudio.generate_icon_bundle(
+        "I_CADEMissingLogo",
+        input_image=_tmp_n_dir / "does_not_exist.png",
+        out_dir=_tmp_n_dir / "o_missing",
+    )
+    check("O.2 missing input_image returns FAIL",
+          _o_missing["status"] == "FAIL" and "not found" in _o_missing.get("reason", ""),
+          str(_o_missing))
+
+    # O.3 cmd_icon and icon_studio CLI handle FAIL + Path serialization + --out-dir
+    _o_fail_rc = cmd_icon(["MissingImg", "--deploy", str(_o_fw), "--image", str(_tmp_n_dir / "nope.png"), "--out-dir", str(_tmp_n_dir / "o_cli")])
+    check("O.3 cmd_icon deploy FAIL exits 1 without TypeError", _o_fail_rc == 1)
+    _o_gen_fail_rc = cmd_icon(["MissingImg", "--image", str(_tmp_n_dir / "nope.png"), "--out-dir", str(_tmp_n_dir / "o_cli")])
+    check("O.3 cmd_icon generate FAIL exits 1", _o_gen_fail_rc == 1)
+
+    import subprocess as _sp
+    _o_cli_out = _tmp_n_dir / "o_sub_out"
+    _o_sub_ok = _sp.run(
+        [sys.executable, str(SKILL_ROOT / "skills" / "icon_studio.py"),
+         "SubTool", "--deploy", str(_o_fw), "--out-dir", str(_o_cli_out)],
+        capture_output=True, text=True, timeout=60,
+    )
+    check("O.3 icon_studio CLI --deploy honours --out-dir",
+          _o_sub_ok.returncode == 0 and (_o_cli_out / "I_CADESubTool.bmp").exists(),
+          f"rc={_o_sub_ok.returncode} err={_o_sub_ok.stderr[:120]}")
+    _o_sub_fail = _sp.run(
+        [sys.executable, str(SKILL_ROOT / "skills" / "icon_studio.py"),
+         "SubTool", "--image", str(_tmp_n_dir / "nope.png"), "--out-dir", str(_o_cli_out)],
+        capture_output=True, text=True, timeout=60,
+    )
+    check("O.3 icon_studio CLI exits non-zero on FAIL", _o_sub_fail.returncode == 1,
+          f"rc={_o_sub_fail.returncode}")
+
+    # O.4 32px badges distinguish analyze / export / import from plus
+    from PIL import Image as _OImg
+    _o_b_plus = _studio_mod._overlay_pixel_badge(_OImg.new("RGB", (32, 32), _studio_mod.CATIA_BG), "plus").tobytes()
+    _o_b_ana = _studio_mod._overlay_pixel_badge(_OImg.new("RGB", (32, 32), _studio_mod.CATIA_BG), "analyze").tobytes()
+    _o_b_exp = _studio_mod._overlay_pixel_badge(_OImg.new("RGB", (32, 32), _studio_mod.CATIA_BG), "export").tobytes()
+    _o_b_imp = _studio_mod._overlay_pixel_badge(_OImg.new("RGB", (32, 32), _studio_mod.CATIA_BG), "import").tobytes()
+    check("O.4 32px analyze != plus", _o_b_ana != _o_b_plus)
+    check("O.4 32px export != plus", _o_b_exp != _o_b_plus)
+    check("O.4 32px import != plus", _o_b_imp != _o_b_plus)
+    check("O.4 32px export != import", _o_b_exp != _o_b_imp)
+
+    # O.5 notch_pocket renders distinct HD & pixel artwork and passes gate
+    _o_cube = _studio_mod.UniversalIconStudio.generate_icon_bundle(
+        "I_CADETestCube", metaphor="cube_solid", out_dir=_tmp_n_dir / "o_meta"
+    )
+    _o_pocket = _studio_mod.UniversalIconStudio.generate_icon_bundle(
+        "I_CADETestPocket", metaphor="notch_pocket", out_dir=_tmp_n_dir / "o_meta"
+    )
+    check("O.5 notch_pocket passes gate", _o_pocket["status"] == "PASS",
+          str((_o_pocket["manifest"]["lint_22"]["failures"], _o_pocket["manifest"]["lint_32"]["failures"])))
+    check("O.5 notch_pocket 512 PNG differs from cube_solid",
+          _o_pocket["files"]["png_512"].read_bytes() != _o_cube["files"]["png_512"].read_bytes())
+    check("O.5 notch_pocket 22 BMP differs from cube_solid",
+          _o_pocket["files"]["bmp_normal_22"].read_bytes() != _o_cube["files"]["bmp_normal_22"].read_bytes())
+    check("O.5 notch_pocket 32 BMP differs from cube_solid",
+          _o_pocket["files"]["bmp_large_32"].read_bytes() != _o_cube["files"]["bmp_large_32"].read_bytes())
+
+    # O.6 overflow foreground colours map to nearest fg colour, never transparent index 0
+    _o_many = _OImg.new("RGBA", (22, 22), (0, 0, 0, 0))
+    _o_mpx = _o_many.load()
+    for _y in range(1, 21):
+        for _x in range(1, 21):
+            _o_mpx[_x, _y] = ((_x * 11) % 256, (_y * 12) % 256, ((_x + _y) * 5) % 256, 255)
+    _o_q = _studio_mod._quantize_to_catia_bmp(_o_many, 22, max_colors=8)
+    _o_qpx = _o_q.load()
+    _o_holes = sum(1 for _y in range(1, 21) for _x in range(1, 21) if _o_qpx[_x, _y] == 0)
+    check("O.6 quantizer punches no transparent holes on colour overflow", _o_holes == 0, f"holes={_o_holes}")
+
+    # O.7/O.8 external logo with dirty A=0 RGB and semi-transparent edge stays pure
+    _o_ext = _tmp_n_dir / "ext_dirty.png"
+    _o_src = _OImg.new("RGBA", (64, 64), (255, 0, 255, 0))  # dirty A=0 RGB
+    _o_spx = _o_src.load()
+    for _y in range(8, 56):
+        for _x in range(8, 56):
+            _o_spx[_x, _y] = (255, 0, 0, 160 if _x in (8, 55) or _y in (8, 55) else 255)
+    _o_src.save(_o_ext, format="PNG")
+    _o_pix_ext = _studio_mod._render_pixel_from_image(_o_ext, 22, _studio_mod.CATIA_BG)
+    _o_edge_px = _o_pix_ext.getpixel((1, 10))
+    check("O.7 semi-transparent red edge stays red without grey bg blend",
+          _o_edge_px == (255, 0, 0), f"edge={_o_edge_px}")
+    _o_ext_bundle = _studio_mod.UniversalIconStudio.generate_icon_bundle(
+        "I_CADEExtDirty", input_image=_o_ext, out_dir=_tmp_n_dir / "o_ext"
+    )
+    check("O.8 512 master PNG alpha purity PASS on dirty external image",
+          _o_ext_bundle["manifest"]["lint_png"]["png_512"]["status"] == "PASS",
+          str(_o_ext_bundle["manifest"]["lint_png"]["png_512"]))
 
 finally:
     shutil.rmtree(_tmp_n_dir, ignore_errors=True)
