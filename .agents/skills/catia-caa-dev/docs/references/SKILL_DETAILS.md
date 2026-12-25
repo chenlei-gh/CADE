@@ -958,6 +958,7 @@ python tests/test_master.py --quick
 │   ├── run.py                        # Runtime Engine (7 函数)
 │   ├── clean.py                      # 清理管理
 │   ├── workspace.py                  # 工作区验证
+│   ├── workspace_rig.py              # CAA-RIG 确定性拓扑图 + Imakefile 宏展开/MD 检测
 │   ├── runtime_view.py               # Runtime View 管理
 │   ├── cade.py                       # CLI 入口 (21 命令)
 │   ├── mcp_server.py                 # MCP Server (3 Mode, v3.0)
@@ -985,6 +986,7 @@ python tests/test_master.py --quick
 │   ├── workshop_application.py       # 开始菜单应用工作区生成器（Workshop Application, Schema 2.0, CATIWorkshop/CATIWorkbench）
 │   ├── workshop_codegen.py           # Workshop 应用的 C++/资源文件体渲染（纯函数，返回 file_creations + guids，不写盘）
 │   ├── repair.py                     # Repair Loop (v3.0)
+│   ├── repair_convergence.py         # ECRCL 根因聚类 + 成本感知早停（Phase 2）
 │   ├── token_optimizer.py            # AI Token 优化器
 │   ├── docgen.py                     # 文档生成器
 │   ├── version_strategy.py           # 版本策略
@@ -1126,6 +1128,7 @@ python tests/test_master.py --quick
 │   ├── verify_form_feature.py        # 实体特征与工具对象运行时深层验证 CLI (MFF Phase 4)
 │   ├── check_code_reuse.py
 │   ├── check_intent.py               # 受控资产变更的意图闸门（pre-commit/commit-msg）
+│   ├── distill_rules.py              # 离线遥测规则蒸馏（只读，过滤测试临时目录）
 │   ├── check_nls_conventions.py
 │   ├── intent_hook_install.py        # 安装/卸载意图闸门 hook
 │   ├── catia_detector.py

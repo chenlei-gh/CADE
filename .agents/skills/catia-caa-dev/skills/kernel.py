@@ -734,6 +734,30 @@ class Kernel:
             except ImportError:
                 pass
 
+        # ── Path 1.5: Deterministic CAA-RIG (Build & Runtime Topology Map) ──
+        if (
+            re.search(r"\b(?:rig|build\s+graph|workspace\s+rig|topology\s+map)\b", request_lower)
+            or any(kw in request_lower for kw in ("构建图", "构建拓扑", "拓扑图"))
+        ):
+            try:
+                from workspace_rig import build_workspace_rig
+                rig_result = build_workspace_rig(self.workspace_root)
+                self._state = KernelState.COMPLETED
+                sm = rig_result.get("summary", {})
+                return KernelResult(
+                    status=rig_result.get("status", "ok"),
+                    mode="analyze",
+                    state=self._state.value,
+                    message=(
+                        f"CAA-RIG complete: {sm.get('frameworks', 0)} fw, "
+                        f"{sm.get('modules', 0)} mods, {sm.get('edges', 0)} edges, "
+                        f"{sm.get('issues', 0)} issues, {sm.get('unknowns', 0)} unknowns."
+                    ),
+                    data={"rig": rig_result},
+                ).to_dict()
+            except ImportError:
+                pass
+
         # ── Path 2: Dependency / entity query (before knowledge — more specific) ──
         if any(kw in request_lower for kw in ("depend", "impact", "graph", "visualiz")):
             try:

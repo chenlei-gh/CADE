@@ -376,6 +376,14 @@ def run_gate(
         except Exception as e:
             closure_error = str(e)
 
+        # Imakefile macro-wiring & non-prerequisite LINK_WITH check (warning-only, fail-open).
+        imakefile_error = None
+        try:
+            from workspace_rig import check_workspace_imakefiles
+            findings.extend(check_workspace_imakefiles(ws))
+        except Exception as e:
+            imakefile_error = str(e)
+
         errors = sum(1 for f in findings if f["severity"] == "error")
         warnings = len(findings) - errors
         decision = "BLOCK" if errors else ("WARN" if warnings else "PASS")
@@ -403,6 +411,8 @@ def run_gate(
             res["ctrl_error"] = ctrl_error
         if closure_error:
             res["closure_error"] = closure_error
+        if imakefile_error:
+            res["imakefile_error"] = imakefile_error
         return res
     except Exception as e:
         # Fail-open: the gate is advisory infrastructure; a gate bug must

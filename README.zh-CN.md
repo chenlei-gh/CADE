@@ -168,7 +168,7 @@ python .agents/skills/catia-caa-dev/skills/env.py
 ### 第 6 步：验证安装
 
 ```bash
-# 快速测试套件（84 个套件，约 150 秒，不需要 CATIA）
+# 快速测试套件（86 个套件，约 150 秒，不需要 CATIA）
 python .agents/skills/catia-caa-dev/tests/test_master.py --quick
 
 # 静态审计（交叉引用 + 深度审计，不需要 CATIA）
@@ -273,7 +273,7 @@ CADE 通过自动化测试套件维护质量门禁：
   - **Tier C**：真实 CATIA 启停生命周期（`CNEXT`）。
 
 ```bash
-# 快速套件（84 个套件，跳过 CATIA 启动）
+# 快速套件（86 个套件，跳过 CATIA 启动）
 python .agents/skills/catia-caa-dev/tests/test_master.py --quick
 
 # 完整回归（含 CATIA 生命周期）
@@ -283,7 +283,7 @@ python .agents/skills/catia-caa-dev/tests/test_master.py
 python scripts/static_audit.py
 ```
 
-**测试基线**：85 个套件（84 快速 + 1 CATIA 生命周期）。
+**测试基线**：87 个套件（86 快速 + 1 CATIA 生命周期）。
 
 ---
 

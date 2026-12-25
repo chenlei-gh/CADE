@@ -137,6 +137,10 @@ SUITES = {
     "Snapshot Invalidation": "test_snapshot_invalidation.py",
     # ── Strict GBK/UTF-8 text encoding (no silent U+FFFD replacement) ──
     "Text Encoding": "test_text_encoding.py",
+    # ── CAA-RIG deterministic topology & Imakefile declaration graph ──
+    "Workspace RIG": "test_workspace_rig.py",
+    # ── Phase 2: ECRCL + cost-aware stopping + offline rule distillation ──
+    "Phase 2 Convergence": "test_phase2_convergence.py",
     }
 
 SKIP_SLOW = {"Int-1 Build & Run"}  # Skips CATIA start/stop in quick mode
@@ -212,6 +216,8 @@ VERIFY_STRINGS = {
     "test_template_include_guards.py": "ALL TESTS PASSED",
     "test_snapshot_invalidation.py": "ALL SNAPSHOT INVALIDATION TESTS PASSED",
     "test_text_encoding.py": "passed",
+    "test_workspace_rig.py": "WORKSPACE RIG TESTS:",
+    "test_phase2_convergence.py": "PHASE 2 CONVERGENCE TESTS:",
     }
 
 

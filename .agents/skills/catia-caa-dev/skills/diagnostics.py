@@ -326,108 +326,79 @@ class DiagnosticsEngine:
                                 )
 
     def _check_link_with_coverage(self):
-        """Check that #include headers have their framework declared as
-        prerequisite in IdentityCard.xml and linked in LINK_WITH.
+        """Check Imakefile.mk macro wiring, LINK_WITH prerequisites, and
+        IdentityCard.xml coverage for included SDK headers.
 
-        This catches:
-        - Error #2: header included but LINK_WITH missing (LNK2019)
-        - Error #4: LINK_WITH module in non-prerequisite framework (ignored)
+        Delegates to ``workspace_rig.evaluate_module_imakefile`` so the
+        declaration graph check works identically across diagnostics,
+        build_gate, and CAA-RIG:
+        - unwired_link_var: WIZARD_LINK_MODULES (etc.) defined non-empty but
+          not referenced by LINK_WITH (even without CATIA HeaderMap)
+        - undefined_link_macro / cyclic_link_macro: broken macro expansion
+        - non_prereq_link: LINK_WITH module in non-prerequisite framework
+        - missing_prereq: #include header framework missing from IdentityCard.xml
         """
+        from workspace_rig import evaluate_module_imakefile, parse_identity_card
+
+        hm = None
         try:
             from retrieval import get_retrieval
-            # Header map via the shared retrieval layer (once per process)
             skill_root = Path(__file__).resolve().parent.parent
-            hm = get_retrieval(skill_root).header_map
+            cand = get_retrieval(skill_root).header_map
+            if cand._loaded and cand.header_count > 0:
+                hm = cand
         except Exception:
-            return
-        if not hm._loaded or hm.header_count == 0:
-            return  # CATIA not installed or scan failed
+            hm = None
 
-        # Frameworks always available via CATIAV5Level (don't require prereq)
-        try:
-            from header_map import _ALWAYS_AVAILABLE as always_available
-        except ImportError:
-            always_available = {"System", "ObjectModelerBase", "ApplicationFrame",
-                               "DialogEngine", "InteractiveInterfaces"}
+        ws_modules = {
+            name
+            for fw in self.snapshot.frameworks
+            for mod in fw.modules
+            for name in (mod.name, mod.path.stem)
+        }
 
         for fw in self.snapshot.frameworks:
-            # Parse IdentityCard prerequisites
-            prereqs = set()
             ic_path = fw.identitycard_path()
-            if ic_path.exists():
-                try:
-                    ic_content = read_text_strict(ic_path)
-                    for m in re.finditer(r'<prerequisite\s+name="([^"]+)"', ic_content):
-                        prereqs.add(m.group(1))
-                    # Also parse AddPrereqComponent (IdentityCard.h style)
-                    for m in re.finditer(r'AddPrereqComponent\("([^"]+)"', ic_content):
-                        prereqs.add(m.group(1))
-                except OSError:
-                    pass
-
+            prereqs = parse_identity_card(ic_path)
             for mod in fw.modules:
-                # Collect all #includes from source files
-                includes = set()
-                source_dirs = [mod.path / "src", mod.path / "LocalInterfaces",
-                               mod.path / "PublicInterfaces"]
-                for src_dir in source_dirs:
-                    if not src_dir.exists():
-                        continue
-                    for path in src_dir.rglob("*"):
-                        if not path.is_file() or path.suffix.lower() not in (".h", ".cpp"):
-                            continue
-                        try:
-                            content = read_text_strict(path)
-                        except OSError:
-                            continue
-                        for m in re.finditer(r'#include\s+[<"]([^>"/]+\.h)[>"]', content):
-                            stem = m.group(1).replace(".h", "")
-                            if stem.startswith("CAT"):
-                                includes.add(stem)
+                ev = evaluate_module_imakefile(
+                    mod.path,
+                    fw.name,
+                    prereqs,
+                    ws_modules,
+                    header_map=hm,
+                )
+                for iss in ev["issues"]:
+                    kind = iss["kind"]
+                    sev = Severity.ERROR if iss["severity"] == "error" else Severity.WARNING
+                    if kind == "missing_prereq":
+                        problem = f"Missing prerequisite: '{iss['symbol']}' not declared in IdentityCard.xml"
+                        entity = fw.name
+                    elif kind == "unwired_link_var":
+                        problem = f"Unwired LINK_WITH variable: '{iss['symbol']}'"
+                        entity = mod.name
+                    elif kind == "non_prereq_link":
+                        problem = f"LINK_WITH module '{iss['symbol']}' in undeclared framework"
+                        entity = mod.name
+                    elif kind == "undefined_link_macro":
+                        problem = f"Undefined LINK_WITH macro: '$({iss['symbol']})'"
+                        entity = mod.name
+                    else:
+                        problem = f"Cyclic LINK_WITH macro: {iss['symbol']}"
+                        entity = mod.name
 
-                if not includes:
-                    continue
-
-                # Check each included header's framework
-                missing_prereqs = {}  # fw_name → [header stems]
-                for stem in sorted(includes):
-                    entry = hm.lookup(stem)
-                    if not entry:
-                        continue  # not a known CAA header
-                    module_name, fw_name = entry
-                    if fw_name in always_available:
-                        continue
-                    if fw_name in prereqs:
-                        continue  # already declared
-                    missing_prereqs.setdefault(fw_name, []).append(stem)
-
-                for fw_name, stems in missing_prereqs.items():
                     self.diagnostics.append(
                         Diagnostic(
-                            severity=Severity.ERROR,
-                            problem=(
-                                f"Missing prerequisite: '{fw_name}' not declared "
-                                f"in IdentityCard.xml"
-                            ),
-                            reason=(
-                                f"Source files include headers from framework "
-                                f"'{fw_name}' ({', '.join(stems[:3])}"
-                                f"{'...' if len(stems) > 3 else ''}) but "
-                                f"'{fw_name}' is not declared as a prerequisite "
-                                "in IdentityCard.xml. mkmk will IGNORE modules "
-                                "from this framework in LINK_WITH (silent ignore, "
-                                "not an error), causing LNK2019 unresolved symbols."
-                            ),
+                            severity=sev,
+                            problem=problem,
+                            reason=iss["message"],
                             category="imakefile",
-                            entity=fw.name,
+                            entity=entity,
                             fix_plan=FixPlan(
                                 action=FixAction.MANUAL,
-                                file=str(ic_path),
-                                entity_name=fw_name,
-                                description=(
-                                    f"Add <prerequisite name=\"{fw_name}\" "
-                                    f"access=\"Protected\" /> to IdentityCard.xml"
-                                ),
+                                file=iss["file"],
+                                entity_name=iss["symbol"],
+                                description=iss["suggestion"],
                             ),
                             auto_fixable=False,
                         )

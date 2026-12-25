@@ -28,6 +28,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from changeset import ChangeSet, Patch
+from repair_convergence import (
+    ConvergenceTracker,
+    classify_flip_tier_shift,
+    cluster_root_causes,
+    compact_clusters,
+    diagnostic_identity,
+    diagnostic_tier,
+)
 from utils import read_text_strict
 
 
@@ -62,6 +70,9 @@ class RepairResult:
     # Empty when nothing was applied — do not advertise a restore path then.
     backup_ids: List[str] = field(default_factory=list)
     diagnostics: List[Dict[str, Any]] = field(default_factory=list)  # raw findings
+    root_cause_clusters: List[Dict[str, Any]] = field(default_factory=list)
+    stop_reason: Optional[str] = None
+    budget_report: Dict[str, Any] = field(default_factory=dict)
 
     def is_success(self) -> bool:
         return self.state in (RepairState.FIXED, RepairState.NO_ISSUES)
@@ -82,6 +93,12 @@ class RepairResult:
             d["details"] = self.details
         if self.diagnostics:
             d["diagnostics"] = self.diagnostics
+        if self.root_cause_clusters:
+            d["root_cause_clusters"] = self.root_cause_clusters
+        if self.stop_reason:
+            d["stop_reason"] = self.stop_reason
+        if self.budget_report:
+            d["budget_report"] = self.budget_report
         return d
 
 
@@ -111,12 +128,18 @@ class RepairLoop:
         with_build: bool = False,
         entrypoint: str = "repair_cli",
         orchestrated_by_kernel: bool = False,
+        time_budget_s: Optional[float] = 600.0,
+        max_build_calls: Optional[int] = None,
+        max_stagnation: int = 2,
     ):
         self.workspace_root = Path(workspace_root)
         self._preview_mode = preview
         self._with_build = with_build  # New: run mkmk for real errors
         self._entrypoint = entrypoint
         self._orchestrated_by_kernel = orchestrated_by_kernel
+        self._time_budget_s = time_budget_s
+        self._max_build_calls = max_build_calls
+        self._max_stagnation = max_stagnation
         self._state = RepairState.IN_PROGRESS
         self._attempts = 0
         self._fixes_applied = 0
@@ -147,6 +170,11 @@ class RepairLoop:
             )
 
         # ── Collect issues from both sources ──
+        tracker = ConvergenceTracker(
+            time_budget_s=self._time_budget_s,
+            max_build_calls=self._max_build_calls,
+            max_stagnation=self._max_stagnation,
+        )
         all_diagnostics = []
         all_preview_items = []
 
@@ -156,11 +184,34 @@ class RepairLoop:
 
         # Build diagnosis (optional, slow but real)
         if self._with_build:
+            pre_stop = tracker.check_pre_build()
+            if pre_stop is not None:
+                self._state = RepairState.ESCALATED
+                return RepairResult(
+                    state=RepairState.ESCALATED,
+                    attempts=0,
+                    message=(
+                        f"Stopped before initial build diagnosis: {pre_stop}. "
+                        f"Elapsed {tracker.elapsed_s():.1f}s."
+                    ),
+                    stop_reason=pre_stop,
+                    budget_report=tracker.report(),
+                )
+            tracker.record_build_call()
             build = self._diagnose_build()
             all_diagnostics.extend(build.get("diagnostics", []))
 
-        # Separate auto-fixable from manual
-        auto_fixable = [d for d in all_diagnostics if d.get("auto_fixable")]
+        # ECRCL: group diagnostics into prioritized root-cause clusters
+        cluster_report = cluster_root_causes(all_diagnostics)
+        clusters_compact = compact_clusters(cluster_report)
+        tracker.seed_initial(all_diagnostics, cluster_report["cluster_count"])
+
+        # Order auto-fixable candidates by root-cause tier (Tier 0/1 first)
+        # so fixes target foundational blockers before downstream symptoms.
+        auto_fixable = sorted(
+            (d for d in all_diagnostics if d.get("auto_fixable")),
+            key=diagnostic_tier,
+        )
         manual_only = [d for d in all_diagnostics if not d.get("auto_fixable")]
         total_issues = len(all_diagnostics)
 
@@ -176,6 +227,7 @@ class RepairLoop:
                 state=RepairState.NO_ISSUES,
                 attempts=1,
                 message=f"No issues found{note}",
+                budget_report=tracker.report(),
             )
 
         # ── Build preview ──
@@ -197,12 +249,15 @@ class RepairLoop:
                 state=RepairState.PREVIEW,
                 attempts=1,
                 message=(
-                    f"Found {total_issues} issue(s): {len(auto_fixable)} auto-fixable, "
+                    f"Found {total_issues} issue(s) in {cluster_report['cluster_count']} "
+                    f"root-cause cluster(s): {len(auto_fixable)} auto-fixable, "
                     f"{len(manual_only)} require manual intervention. "
                     f"Preview only — no files modified."
                 ),
                 preview=all_preview_items,
                 diagnostics=all_diagnostics,
+                root_cause_clusters=clusters_compact,
+                budget_report=tracker.report(),
             )
 
         # ── No auto-fixable issues ──
@@ -212,11 +267,15 @@ class RepairLoop:
                 state=RepairState.ESCALATED,
                 attempts=1,
                 message=(
-                    f"Found {total_issues} issue(s), none are auto-fixable. "
+                    f"Found {total_issues} issue(s) in {cluster_report['cluster_count']} "
+                    f"root-cause cluster(s), none are auto-fixable. "
                     f"Manual intervention needed."
                 ),
                 preview=all_preview_items,
                 diagnostics=all_diagnostics,
+                root_cause_clusters=clusters_compact,
+                stop_reason="no_auto_fixable",
+                budget_report=tracker.report(),
             )
 
         # No workspace-wide snapshot is taken here: every cs.apply() below
@@ -267,6 +326,7 @@ class RepairLoop:
             attempt_detail = {
                 "attempt": attempt,
                 "issues_found": total_issues,
+                "root_clusters": cluster_report["cluster_count"],
                 "auto_fixable": len(auto_fixable),
                 "fixed": fixed_count,
             }
@@ -276,16 +336,27 @@ class RepairLoop:
 
             # Verify: re-run build if requested
             if self._with_build:
+                pre_stop = tracker.check_pre_build()
+                if pre_stop is not None:
+                    stop_reason = pre_stop
+                    break
+                tracker.record_build_call()
                 verify = self._diagnose_build()
                 remaining = verify.get("diagnostics", [])
+                cluster_report = cluster_root_causes(remaining)
+                clusters_compact = compact_clusters(cluster_report)
                 flip = self._compute_flip_set(previous_diagnostics, remaining)
+                tier_shift = classify_flip_tier_shift(flip["fixed"], flip["introduced"])
                 attempt_detail["flip_set"] = {
                     "fixed_count": len(flip["fixed"]),
                     "introduced_count": len(flip["introduced"]),
                     "unchanged_count": len(flip["unchanged"]),
                     "regressed": flip["regressed"],
+                    "unmasked_downstream": tier_shift["unmasked_downstream"],
                 }
+                attempt_detail["remaining_clusters"] = cluster_report["cluster_count"]
                 if len(remaining) == 0:
+                    tracker.record_round(attempt, remaining, 0, fixed_count)
                     self._state = RepairState.FIXED
                     return RepairResult(
                         state=RepairState.FIXED,
@@ -294,13 +365,16 @@ class RepairLoop:
                         message=f"Fixed all {fixed_count} issue(s) in {attempt} attempt(s). Build clean.",
                         details=self._details,
                         backup_ids=list(self._backup_ids),
+                        budget_report=tracker.report(),
                     )
                 if flip["regressed"]:
                     # CAG-Nest Flip-Set gate: stop loops that introduce new
                     # errors instead of shrinking the frontier (note: unmasking
                     # a downstream C++ error behind a fixed header error can
-                    # also surface here, so report exact new error details).
+                    # also surface here, so report exact new error details and
+                    # tier-shift annotation).
                     self._state = RepairState.ESCALATED
+                    tracker.stop_reason = "regression"
                     restore_hint = (
                         "Rollback points (undo in reverse order): "
                         + ", ".join(self._backup_ids)
@@ -311,30 +385,52 @@ class RepairLoop:
                         f"{d.get('code', '')} {d.get('file', '')}: {d.get('message', '')}".strip()
                         for d in flip["introduced"][:3]
                     )
+                    unmask_note = (
+                        " (note: newly surfaced error is at a deeper compiler tier — likely unmasked after fixing a blocker)"
+                        if tier_shift["unmasked_downstream"]
+                        else ""
+                    )
                     return RepairResult(
                         state=RepairState.ESCALATED,
                         attempts=attempt,
                         fixes_applied=self._fixes_applied,
                         message=(
                             f"Repair introduced {len(flip['introduced'])} new error(s) "
-                            f"(fixed {len(flip['fixed'])}); stopping to prevent regression. "
+                            f"(fixed {len(flip['fixed'])}); stopping to prevent regression{unmask_note}. "
                             f"New: {new_preview}. {restore_hint}"
                         ),
                         details=self._details,
                         diagnostics=remaining,
+                        root_cause_clusters=clusters_compact,
+                        stop_reason="regression",
                         backup_ids=list(self._backup_ids),
+                        budget_report=tracker.report(),
                     )
+                round_stop = tracker.record_round(
+                    attempt,
+                    remaining,
+                    cluster_report["cluster_count"],
+                    fixed_count,
+                )
                 previous_diagnostics = remaining
+                if round_stop is not None:
+                    stop_reason = round_stop
+                    break
                 # Refresh auto-fixable candidates from the latest build output
-                # instead of re-running mkmk against stale already-tried plans.
-                next_auto_fixable = [
-                    d for d in remaining
-                    if d.get("auto_fixable")
-                    and d.get("fix_plan")
-                    and self._fix_plan_signature(d["fix_plan"]) not in self._tried_signatures
-                ]
+                # ordered by root-cause tier instead of re-running mkmk against
+                # stale already-tried plans.
+                next_auto_fixable = sorted(
+                    (
+                        d for d in remaining
+                        if d.get("auto_fixable")
+                        and d.get("fix_plan")
+                        and self._fix_plan_signature(d["fix_plan"]) not in self._tried_signatures
+                    ),
+                    key=diagnostic_tier,
+                )
                 if not next_auto_fixable:
                     stop_reason = "no_new_plans"
+                    tracker.stop_reason = stop_reason
                     break
                 auto_fixable = next_auto_fixable
             elif fixed_count == len(auto_fixable):
@@ -349,13 +445,18 @@ class RepairLoop:
                     ),
                     details=self._details,
                     backup_ids=list(self._backup_ids),
+                    budget_report=tracker.report(),
                 )
             elif fixed_count == 0 and skipped_repeat == len(auto_fixable):
                 stop_reason = "repeated_plans"
+                tracker.stop_reason = stop_reason
                 break
 
-        # Stopped early (no untried auto-fixable plans) or max retries exceeded
+        # Stopped early (cost/stagnation/oscillation/no untried plans) or max retries exceeded
         self._state = RepairState.ESCALATED
+        if stop_reason is None:
+            stop_reason = "max_retries_exceeded"
+        tracker.stop_reason = stop_reason
         # Only advertise a restore path when there is actually something to
         # restore: pointing at an id that was never minted sends the user to a
         # backup that does not exist.
@@ -366,13 +467,36 @@ class RepairLoop:
             )
         else:
             restore_hint = "No changes were applied; nothing to roll back."
-        if stop_reason in ("no_new_plans", "repeated_plans"):
-            prefix = (
+        stop_prefixes = {
+            "no_new_plans": (
                 f"Stopped after {self._attempts} attempt(s): "
                 "no untried auto-fixable plans remain."
-            )
-        else:
-            prefix = f"Max retries ({self.MAX_RETRIES}) exceeded."
+            ),
+            "repeated_plans": (
+                f"Stopped after {self._attempts} attempt(s): "
+                "no untried auto-fixable plans remain."
+            ),
+            "time_budget_exceeded": (
+                f"Stopped after {self._attempts} attempt(s): "
+                f"time budget ({self._time_budget_s}s) exceeded."
+            ),
+            "build_budget_exceeded": (
+                f"Stopped after {self._attempts} attempt(s): "
+                f"build budget ({self._max_build_calls}) exceeded."
+            ),
+            "oscillation": (
+                f"Stopped after {self._attempts} attempt(s): "
+                "diagnostic frontier oscillated back to a prior state."
+            ),
+            "stagnation": (
+                f"Stopped after {self._attempts} attempt(s): "
+                f"no root-cause progress for {self._max_stagnation} consecutive round(s)."
+            ),
+        }
+        prefix = stop_prefixes.get(
+            stop_reason,
+            f"Max retries ({self.MAX_RETRIES}) exceeded.",
+        )
         return RepairResult(
             state=RepairState.ESCALATED,
             attempts=self._attempts,
@@ -383,8 +507,11 @@ class RepairLoop:
                 f"Manual review needed. {restore_hint}"
             ),
             details=self._details,
-            diagnostics=previous_diagnostics if stop_reason else [],
+            diagnostics=previous_diagnostics if stop_reason != "max_retries_exceeded" else [],
+            root_cause_clusters=clusters_compact,
+            stop_reason=stop_reason,
             backup_ids=list(self._backup_ids),
+            budget_report=tracker.report(),
         )
 
     # ─── Diagnosis ────────────────────────────────────────────────
@@ -624,12 +751,7 @@ class RepairLoop:
     @staticmethod
     def _diagnostic_signature(diag: dict) -> tuple:
         """Stable identity key for comparing diagnostics across repair rounds."""
-        return (
-            str(diag.get("category", "")),
-            str(diag.get("code", "")),
-            str(diag.get("file", "")).replace("\\", "/").lower(),
-            str(diag.get("message", "")).strip(),
-        )
+        return diagnostic_identity(diag)
 
     @staticmethod
     def _fix_plan_signature(plan: dict) -> tuple:
