@@ -42,6 +42,20 @@ print("=" * 60)
 # ═══════════════════════════════════════════════════════════════════
 
 ws = Path(tempfile.mkdtemp(prefix="cade_kernel_"))
+# Minimal valid CAA workspace fixture so develop() passes module-existence validation.
+_fw = ws / "MyFw.edu"
+_mod = _fw / "MyModule.m"
+(_fw / "IdentityCard").mkdir(parents=True)
+(_fw / "IdentityCard" / "IdentityCard.xml").write_text(
+    '<codeFramework xmlns="http://www.3ds.ic"></codeFramework>\n', encoding="utf-8"
+)
+(_fw / "CNext" / "resources" / "msgcatalog").mkdir(parents=True)
+(_fw / "CNext" / "code" / "dictionary").mkdir(parents=True)
+(_mod / "src").mkdir(parents=True)
+(_mod / "LocalInterfaces").mkdir(parents=True)
+(_mod / "Imakefile.mk").write_text(
+    "BUILT_OBJECT_TYPE=SHARED LIBRARY\nLINK_WITH=JS0GROUP\n", encoding="utf-8"
+)
 kernel = Kernel(workspace_root=str(ws))
 print(f"\nWorkspace: {ws}")
 
@@ -142,3 +156,4 @@ shutil.rmtree(ws, ignore_errors=True)
 print(f"\n{'='*60}")
 print(f"  Total: {passed}/{total} passed")
 print(f"{'='*60}")
+sys.exit(0 if passed == total else 1)

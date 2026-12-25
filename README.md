@@ -78,7 +78,8 @@ CADE treats silent data corruption and hallucinated APIs as first-class defects:
 - **Real provenance & verification gating**: `cade edit-logic` captures the true pre-edit file SHA256 baseline before writing and blocks intent registration (`.cade/intent/`) whenever post-edit verification fails.
 - **Intent gate (git commit-msg)**: Enforces explicit declarations (`CADE-Intent:` trailer or `.cade/intent/*.json`) for staged controlled assets (`.cpp`/`.h`/`.dico`/`.CATNls`/`.CATRsc`/`Imakefile.mk`/`IdentityCard.xml`), including CADE's own `templates/**` when running in the self-repo.
 - **Honest capability boundaries**: `capabilities.yaml` registers **32** capabilities. Unverified or proven-fabricated paths refuse cleanly instead of guessing — for example, `create_feature` returns `action: "do_not_fix"` (B28 audit confirmed fabricated APIs), and `create_extension` only generates verified `CATIVisu`/`CATI3DGeoVisu` recipes.
-- **Safe mirror deployment**: When mirroring `.agents/` to a workspace shadow copy, exclude the mutable `cache/` subtree from destructive mirror/purge and only copy top-level static indexes (`*.json`, `*.pickle`) while excluding `runtime.json` and `runtime_view.json`.
+- **Safe mirror deployment & workspace cache isolation**: Per-workspace caches (`clean.json`, `workspace.json`, `generate.json`) are isolated under workspace buckets via `Cache(..., workspace_root=...)`. When mirroring `.agents/` to a workspace shadow copy, exclude the mutable `cache/` subtree from destructive mirror/purge and only copy top-level static indexes (`*.json`, `*.pickle`) while excluding `runtime.json`, `runtime_view.json`, `clean.json`, `workspace.json`, `generate.json`, and `test.json`.
+- **Performance & token efficiency**: `SKILL.md` is split losslessly into a concise index plus `.agents/skills/catia-caa-dev/docs/references/SKILL_DETAILS.md` (reducing default agent context load by ~63%). MCP and CLI outputs apply result deduplication and compact JSON, while `mcp_server.py` caches `Kernel` instances (max 8) and routing short-circuits deterministic question patterns.
 
 ### Knowledge System
 
@@ -304,6 +305,7 @@ python scripts/static_audit.py
 ## Documentation
 
 - [SKILL Specification](.agents/skills/catia-caa-dev/SKILL.md) — Agent instructions and execution contracts
+- [SKILL Details](.agents/skills/catia-caa-dev/docs/references/SKILL_DETAILS.md) — Detailed tool, workflow, and troubleshooting reference
 - [Architecture Guide](.agents/skills/catia-caa-dev/docs/references/ARCHITECTURE.md) — Kernel, Domain Model, and ChangeSet internals
 - [Deployment Guide](.agents/skills/catia-caa-dev/docs/guides/DEPLOYMENT_GUIDE.md) — Environment setup and upgrade procedures
 - [Examples](.agents/skills/catia-caa-dev/docs/examples/) — Working examples of Commands, Extensions, and Multi-Interface components

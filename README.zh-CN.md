@@ -78,7 +78,8 @@ CADE 将静默数据损坏和虚构 API 视为一等缺陷：
 - **真实溯源与后验阻断**：`cade edit-logic` 在写入前采集真实的文件 SHA256 `baseline`，且后验验证失败时阻断写入 `.cade/intent/` 意图声明。
 - **意图闸门（git commit-msg）**：对暂存的受控资产（`.cpp`/`.h`/`.dico`/`.CATNls`/`.CATRsc`/`Imakefile.mk`/`IdentityCard.xml`，以及自仓库中的 `templates/**`）要求显式声明（`CADE-Intent:` trailer 或 `.cade/intent/*.json`）。
 - **诚实能力边界**：`capabilities.yaml` 当前登记 **32** 个能力；未经 B28 核实或已证实虚构 API 的路径主动拒接而非猜代码（例如 `create_feature` 返回 `action: "do_not_fix"`，`create_extension` 仅放行已验证的 `CATIVisu`/`CATI3DGeoVisu` 实现）。
-- **安全镜像部署**：向工作区 `.agents/` 影子副本镜像同步时，排除可变 `cache/` 子树以免删除/覆盖运行时日志，仅同步顶层静态索引（`*.json`、`*.pickle`）并排除 `runtime.json` 与 `runtime_view.json`。
+- **安全镜像部署与工作区缓存隔离**：按工作区生成的缓存（`clean.json`、`workspace.json`、`generate.json`）通过 `Cache(..., workspace_root=...)` 隔离在独立工作区桶中。向工作区 `.agents/` 影子副本镜像同步时，排除可变 `cache/` 子树以免删除/覆盖运行时日志，仅同步顶层静态索引（`*.json`、`*.pickle`）并排除 `runtime.json`、`runtime_view.json`、`clean.json`、`workspace.json`、`generate.json` 和 `test.json`。
+- **性能与 Token 效率**：`SKILL.md` 已无损拆分为索引式主文档与 `.agents/skills/catia-caa-dev/docs/references/SKILL_DETAILS.md`（默认上下文体积降低约 63%）；MCP 与 CLI 输出启用结果去重和紧凑 JSON，`mcp_server.py` 缓存 `Kernel` 实例（上限 8），路由层对确定性问句短路以减少远程判定开销。
 
 ### 知识体系
 
@@ -304,6 +305,7 @@ python scripts/static_audit.py
 ## 文档
 
 - [SKILL 规范](.agents/skills/catia-caa-dev/SKILL.md) — Agent 指令与执行契约
+- [SKILL 细节参考](.agents/skills/catia-caa-dev/docs/references/SKILL_DETAILS.md) — 工具、工作流与排错详细参考
 - [架构指南](.agents/skills/catia-caa-dev/docs/references/ARCHITECTURE.md) — 内核、领域模型与 ChangeSet 内部机制
 - [部署指南](.agents/skills/catia-caa-dev/docs/guides/DEPLOYMENT_GUIDE.md) — 环境搭建与升级流程
 - [示例](.agents/skills/catia-caa-dev/docs/examples/) — 命令、扩展、多接口组件的完整示例
