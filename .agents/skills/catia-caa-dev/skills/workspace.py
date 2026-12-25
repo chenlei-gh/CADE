@@ -7,6 +7,7 @@ Output: JSON with validation results
 """
 
 import argparse
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -25,7 +26,7 @@ def check_workspace(workspace_path: Path) -> dict:
         Dictionary with workspace status
     """
     logger = Logger("workspace.log")
-    cache = Cache("workspace.json")
+    cache = Cache("workspace.json", workspace_root=workspace_path)
 
     # Clear previous logs
     logger.clear()
@@ -123,10 +124,19 @@ def check_workspace(workspace_path: Path) -> dict:
 
         frameworks_info.append(fw_info)
 
-    # Check for Runtime View
-    runtime_dirs = list(workspace_path.glob("**/win_b64")) + list(
-        workspace_path.glob("**/intel_a")
-    )
+    # Check for Runtime View in a single pruned walk instead of two full globs
+    runtime_dirs = []
+    _skip = {".git", "__pycache__", ".caa_backups", ".pytest_cache", ".agents", "Objects", "objects", "OBJ"}
+    for root, dirs, _ in os.walk(str(workspace_path)):
+        found_rt = []
+        keep_dirs = []
+        for d in dirs:
+            if d in ("win_b64", "intel_a"):
+                found_rt.append(Path(root) / d)
+            elif d not in _skip:
+                keep_dirs.append(d)
+        runtime_dirs.extend(found_rt)
+        dirs[:] = keep_dirs
     has_runtime = len(runtime_dirs) > 0
 
     if has_runtime:

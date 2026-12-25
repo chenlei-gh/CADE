@@ -21,7 +21,27 @@ SKILL_ROOT = Path(__file__).parent
 sys.path.insert(0, str(SKILL_ROOT))
 
 from kernel import Kernel, KernelMode
-from token_optimizer import optimize
+from token_optimizer import dedup_result, optimize
+
+# Reuse Kernel instances per normalized workspace across MCP stdio calls so
+# ActionContext snapshots (TTL + snapshot_invalidation) stay warm instead of
+# re-walking the workspace on every request.
+_KERNEL_CACHE: dict[str, Kernel] = {}
+_KERNEL_CACHE_MAX = 8
+
+
+def _get_kernel(ws: str) -> Kernel:
+    import os
+
+    key = os.path.normcase(str(Path(ws).resolve()))
+    k = _KERNEL_CACHE.get(key)
+    if k is not None:
+        return k
+    if len(_KERNEL_CACHE) >= _KERNEL_CACHE_MAX:
+        _KERNEL_CACHE.pop(next(iter(_KERNEL_CACHE)))
+    k = Kernel(workspace_root=ws)
+    _KERNEL_CACHE[key] = k
+    return k
 
 
 def _force_utf8_stdio() -> None:
@@ -198,7 +218,7 @@ def _apply_authorized_changeset(ws: str, changeset) -> dict:
     """
     if not isinstance(changeset, dict):
         return _reject("apply", "changeset must be the serialized ChangeSet object")
-    kernel = Kernel(workspace_root=ws)
+    kernel = _get_kernel(ws)
     applied = kernel._apply_changeset_dict(changeset)
     if applied.get("status") == "applied":
         result = {
@@ -261,7 +281,7 @@ def _execute_authorized_plan(ws: str, execute_plan: Any) -> dict:
     """Execute one serialized ExecutionPlan. Never re-enters Kernel.execute."""
     if not isinstance(execute_plan, dict):
         return _reject("execute", "execute_plan must be the serialized ExecutionPlan object")
-    kernel = Kernel(workspace_root=ws)
+    kernel = _get_kernel(ws)
     executed = kernel._execute_plan_dict(execute_plan)
     action = execute_plan.get("action", "")
     forwarded = _forward_p53_envelopes(executed, action)
@@ -332,7 +352,7 @@ def handle_tool(name: str, args: dict) -> dict:
             return _execute_authorized_plan(ws, args.get("execute_plan"))
 
     request = args.get("request", "")
-    kernel = Kernel(workspace_root=ws)
+    kernel = _get_kernel(ws)
     preview = bool(args.get("preview", False)) if name == "develop" else False
     detail = bool(args.get("detail", False)) if name == "analyze" else False
     result = kernel.execute(mode_map[name], request, preview=preview, detail=detail)
@@ -347,9 +367,10 @@ def handle_tool(name: str, args: dict) -> dict:
     # A knowledge query with detail=true inlines file content that must reach
     # the caller verbatim. Knowledge results are FLATTENED (content at top
     # level, not under data), and 'auto' strips everything but ok/status on
-    # success — bypass optimization to preserve the payload.
+    # success — bypass optimization to preserve the payload, but deduplicate
+    # the verbatim ``data`` mirror emitted by KernelResult.to_dict().
     if name == "analyze" and isinstance(result, dict) and result.get("content"):
-        return result
+        return dedup_result(result)
     return optimize(result)
 
 
@@ -398,9 +419,14 @@ def main():
                 response = {
                     "jsonrpc": "2.0",
                     "id": msg_id,
-                    "result": {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]},
+                    "result": {
+                        "content": [{
+                            "type": "text",
+                            "text": json.dumps(result, ensure_ascii=False, separators=(",", ":")),
+                        }]
+                    },
                 }
-                sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+                sys.stdout.write(json.dumps(response, ensure_ascii=False, separators=(",", ":")) + "\n")
                 sys.stdout.flush()
 
             elif method == "ping":

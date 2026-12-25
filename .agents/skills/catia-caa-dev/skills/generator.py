@@ -87,11 +87,11 @@ class TemplateGenerator:
         "codegen": "CodeGenWizard",
     }
 
-    def __init__(self):
+    def __init__(self, workspace_root: Optional[Path] = None):
         self.skill_root = Path(__file__).parent.parent
         self.templates_dir = self.skill_root / "templates"
         self.logger = Logger("generate.log")
-        self.cache = Cache("generate.json")
+        self.cache = Cache("generate.json", workspace_root=workspace_root)
         self.logger.clear()
 
     # ─── Public API ───────────────────────────────────────────────
@@ -448,7 +448,7 @@ Examples:
         module=args.module,
     )
 
-    gen.cache.save(result)
+    Cache("generate.json", workspace_root=out_dir).save(result)
     exit_code = 0 if result["status"] == "success" else 1
     output_json(result, exit_code=exit_code)
 

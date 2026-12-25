@@ -80,6 +80,12 @@ print("  2. SKILL.md <-> Reality")
 print("=" * 70)
 
 skill_md = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
+skill_details_path = SKILL_ROOT / "docs" / "references" / "SKILL_DETAILS.md"
+skill_doc_all = skill_md + (
+    "\n" + skill_details_path.read_text(encoding="utf-8")
+    if skill_details_path.exists()
+    else ""
+)
 changelog_md = (SKILL_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 
 # 2a. Version consistency
@@ -158,7 +164,7 @@ else:
 module_sections = {"skills": SKILLS_DIR, "tools": TOOLS_DIR}
 current_section = None
 tree_modules = []  # modules claimed under skills/, reused by 2d
-for line in skill_md.splitlines():
+for line in skill_doc_all.splitlines():
     section_match = re.match(r"^├── (\w+)/\s", line)
     if section_match:
         current_section = section_match.group(1)

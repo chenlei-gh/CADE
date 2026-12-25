@@ -21,6 +21,7 @@ SKILL_ROOT = Path(__file__).parent.parent
 SKILLS_DIR = SKILL_ROOT / "skills"
 TESTS_DIR = SKILL_ROOT / "tests"
 SKILL_MD = SKILL_ROOT / "SKILL.md"
+SKILL_DETAILS_MD = SKILL_ROOT / "docs" / "references" / "SKILL_DETAILS.md"
 # Lifecycle declarations (can the capability be used?).  Routing contract
 # (which capability handles an intent) lives at SKILL_ROOT/capabilities.yaml.
 LIFECYCLE = SKILLS_DIR / "lifecycle.yaml"
@@ -628,7 +629,12 @@ def collect_references():
         for f in TESTS_DIR.rglob("*.py")
         if f.is_file()
     )
-    doc_src = SKILL_MD.read_text(encoding="utf-8") if SKILL_MD.exists() else ""
+    doc_parts = [
+        p.read_text(encoding="utf-8")
+        for p in (SKILL_MD, SKILL_DETAILS_MD)
+        if p.exists()
+    ]
+    doc_src = "\n".join(doc_parts)
     return entry_src, test_src, doc_src
 
 
@@ -716,9 +722,12 @@ def collect_doc_exports():
     apply.  Returns {name: module} so we can also detect the reverse phantom:
     a name documented but no longer present in code (e.g. workspace_build_config)."""
     exports = {}
-    if not SKILL_MD.exists():
+    doc_files = [p for p in (SKILL_MD, SKILL_DETAILS_MD) if p.exists()]
+    if not doc_files:
         return exports
-    lines = SKILL_MD.read_text(encoding="utf-8").splitlines()
+    lines = []
+    for p in doc_files:
+        lines.extend(p.read_text(encoding="utf-8").splitlines())
     i = 0
     open_re = re.compile(
         r"from\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s+import\s+(.*)$")

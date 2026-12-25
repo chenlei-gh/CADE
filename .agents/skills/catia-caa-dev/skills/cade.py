@@ -1447,7 +1447,9 @@ def _print_result(result) -> int:
         if "output" in result:
             from build import slim_result_for_cli
             result = slim_result_for_cli(result)
-        print(json.dumps(result, indent=2, default=str, ensure_ascii=False))
+        from token_optimizer import dedup_result
+        result = dedup_result(result)
+        print(json.dumps(result, default=str, ensure_ascii=False, separators=(",", ":")))
         # Derive exit code from status
         status = result.get("status", "")
         if status in ("success", "passed", "ok", "applied", "rolled_back", "no_issues"):

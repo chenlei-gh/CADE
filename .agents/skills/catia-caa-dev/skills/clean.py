@@ -27,7 +27,7 @@ def clean_workspace(workspace_path: Path, dry_run: bool = False) -> dict:
         Dictionary with clean results
     """
     logger = Logger("clean.log")
-    cache = Cache("clean.json")
+    cache = Cache("clean.json", workspace_root=workspace_path)
 
     # Clear previous logs
     logger.clear()

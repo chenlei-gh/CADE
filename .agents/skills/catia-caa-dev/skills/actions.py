@@ -129,26 +129,36 @@ class ActionContext:
     # so they are pruned from the staleness walk — win_b64 alone can hold
     # tens of thousands of files.
     _PRUNE_DIRS = frozenset(
-        {"win_b64", ".caa_backups", ".git", "__pycache__", ".pytest_cache"}
+        {"win_b64", "intel_a", "Objects", "objects", ".caa_backups", ".git", ".agents", "__pycache__", ".pytest_cache"}
     )
 
     def _workspace_signature(self) -> Tuple[int, float]:
-        """Compute (file_count, max_mtime) signature across the workspace."""
+        """Compute (file_count, max_mtime) signature across the workspace using scandir."""
         import os
 
         try:
             count = 0
             max_mtime = 0.0
-            for root, dirs, files in os.walk(str(self.workspace_root)):
-                dirs[:] = [d for d in dirs if d not in self._PRUNE_DIRS]
-                count += len(files)
-                for f in files:
-                    try:
-                        mtime = Path(root, f).stat().st_mtime
-                        if mtime > max_mtime:
-                            max_mtime = mtime
-                    except OSError:
-                        pass
+            prune = self._PRUNE_DIRS
+            stack = [str(self.workspace_root)]
+            while stack:
+                current = stack.pop()
+                try:
+                    with os.scandir(current) as entries:
+                        for entry in entries:
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    if entry.name not in prune:
+                                        stack.append(entry.path)
+                                elif entry.is_file(follow_symlinks=False):
+                                    count += 1
+                                    mtime = entry.stat(follow_symlinks=False).st_mtime
+                                    if mtime > max_mtime:
+                                        max_mtime = mtime
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
             return count, max_mtime
         except Exception:
             return -1, float("inf")

@@ -155,14 +155,22 @@ class UILinter:
     def lint_source(self, file_label: str, content: str) -> List[UIFinding]:
         """Lint C++ source text (virtual path label for reporting)."""
         findings: List[UIFinding] = []
-        findings.extend(self._check_null_parent(file_label, content))
-        findings.extend(self._check_cancel_hides_dialog(file_label, content))
-        findings.extend(self._check_toolbar_access_chain(file_label, content))
-        findings.extend(self._check_paste_explicit_targets(file_label, content))
-        findings.extend(self._check_var_forward_decl(file_label, content))
-        findings.extend(self._check_sethidestatus(file_label, content))
-        findings.extend(self._check_delete_dialog_or_agent(file_label, content))
-        findings.extend(self._check_unsafe_get_frame(file_label, content))
+        if "NULL" in content:
+            findings.extend(self._check_null_parent(file_label, content))
+        if "SetVisibility(CATDlgShow)" in content:
+            findings.extend(self._check_cancel_hides_dialog(file_label, content))
+        if "SetAccessChild" in content:
+            findings.extend(self._check_toolbar_access_chain(file_label, content))
+        if "Paste" in content:
+            findings.extend(self._check_paste_explicit_targets(file_label, content))
+        if "_var" in content:
+            findings.extend(self._check_var_forward_decl(file_label, content))
+        if "SetHideStatus" in content:
+            findings.extend(self._check_sethidestatus(file_label, content))
+        if "delete" in content:
+            findings.extend(self._check_delete_dialog_or_agent(file_label, content))
+        if "GetFrame" in content:
+            findings.extend(self._check_unsafe_get_frame(file_label, content))
         return findings
 
     # ─── Rule 1: NULL-parent dialog ──────────────────────────────

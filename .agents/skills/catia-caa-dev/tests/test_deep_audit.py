@@ -127,6 +127,9 @@ print("  3. SKILL.md file tree accuracy")
 print("=" * 70)
 
 skill_text = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
+skill_details_path = SKILL_ROOT / "docs" / "references" / "SKILL_DETAILS.md"
+if skill_details_path.exists():
+    skill_text += "\n" + skill_details_path.read_text(encoding="utf-8")
 tree_files = re.findall(r'[├└]──\s+(\S+)', skill_text)
 known_dirs = {"intents/", "docs/", "guides/", "references/", "examples/",
               "knowledge/", "patterns/", "templates/", "tests/", "tools/", "config/",

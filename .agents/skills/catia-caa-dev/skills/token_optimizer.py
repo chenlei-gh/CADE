@@ -15,6 +15,33 @@ from typing import Any
 
 # ═══ Core ═══════════════════════════════════════════════════════
 
+def dedup_result(result: Any) -> Any:
+    """Drop keys inside result["data"] already duplicated verbatim at top level.
+
+    KernelResult.to_dict() emits both ``data`` and ``**data`` at top level for
+    backward compatibility with Python callers, which doubles token usage on
+    unoptimized AI-facing outputs (e.g. ``analyze(detail=True)`` and CLI JSON).
+    This removes only exact duplicates — zero information is lost.
+    """
+    if not isinstance(result, dict):
+        return result
+    data = result.get("data")
+    if not isinstance(data, dict):
+        return result
+    cleaned_data = {
+        k: v for k, v in data.items()
+        if not (k in result and result[k] == v)
+    }
+    if len(cleaned_data) == len(data):
+        return result
+    out = dict(result)
+    if cleaned_data:
+        out["data"] = cleaned_data
+    else:
+        out.pop("data", None)
+    return out
+
+
 def optimize(result: Any, mode: str = "auto") -> dict:
     """
     Progressive output for AI consumption.

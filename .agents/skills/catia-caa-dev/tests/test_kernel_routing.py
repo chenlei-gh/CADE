@@ -645,6 +645,55 @@ with tempfile.TemporaryDirectory() as tmp_parent:
        r_mcp.get("status") == "error" and "requires" in r_mcp.get("message", ""),
        f"r_mcp={r_mcp}")
 
+    # 16. clean_workspace & check_workspace isolate cache files per workspace (no top-level cache pollution)
+    top_cache = Path(__file__).parent.parent / "cache"
+    ck("Fix-16 clean/workspace caches do not pollute top-level cache/",
+       not (top_cache / "clean.json").exists() and not (top_cache / "workspace.json").exists(),
+       f"top_cache_files={[p.name for p in top_cache.iterdir() if p.name in ('clean.json', 'workspace.json')]}")
+
+    # 17. token_optimizer.dedup_result strips exact mirrors without losing unique data keys
+    from token_optimizer import dedup_result
+    dup_in = {
+        "status": "ok",
+        "content": "HELLO" * 100,
+        "refs": ["a"],
+        "data": {"content": "HELLO" * 100, "refs": ["a"], "extra": 42},
+    }
+    dup_out = dedup_result(dup_in)
+    all_dup = {"status": "ok", "content": "X", "data": {"content": "X"}}
+    all_dup_out = dedup_result(all_dup)
+    ck("Fix-17 dedup_result drops exact duplicate data keys and preserves unique ones",
+       dup_out.get("content") == "HELLO" * 100
+       and dup_out.get("data") == {"extra": 42}
+       and "data" not in all_dup_out
+       and "data" in dup_in,
+       f"dup_out_keys={list(dup_out.keys())}, all_dup_out={all_dup_out}")
+
+    # 18. ActionContext.snapshot still detects immediate external writes; mcp_server reuses Kernel instance
+    from actions import ActionContext
+    actx = ActionContext(str(ws_dir))
+    _ = actx.snapshot
+    extra_fw = ws_dir / "ExtraDetect.edu"
+    extra_fw.mkdir(exist_ok=True)
+    (extra_fw / "IdentityCard").mkdir(exist_ok=True)
+    (extra_fw / "IdentityCard" / "IdentityCard.xml").write_text("<codeFramework/>", encoding="utf-8")
+    snap2 = actx.snapshot
+    detected_ext = any(fw.name == "ExtraDetect.edu" for fw in snap2.frameworks)
+    k1 = mcp_server._get_kernel(str(ws_dir))
+    k2 = mcp_server._get_kernel(str(ws_dir).upper() if sys.platform == "win32" else str(ws_dir))
+    ck("Fix-18 snapshot detects immediate external writes and mcp_server reuses Kernel",
+       detected_ext and k1 is k2,
+       f"detected_ext={detected_ext}, same_kernel={k1 is k2}")
+
+    # 19. _jev_says_knowledge skips remote jev_judge on deterministic question markers
+    import jev_judge
+    with patch.object(jev_judge, "is_knowledge_question") as mock_jev:
+        jev_res = ka._jev_says_knowledge("CATPart 的接口有哪些")
+        jev_calls = mock_jev.call_count
+    ck("Fix-19 _jev_says_knowledge skips remote call for deterministic markers",
+       jev_res is True and jev_calls == 0,
+       f"jev_res={jev_res}, jev_calls={jev_calls}")
+
 print(f"\n{'='*60}")
 print(f"  Total: {passed}/{total} passed")
 print(f"{'='*60}")

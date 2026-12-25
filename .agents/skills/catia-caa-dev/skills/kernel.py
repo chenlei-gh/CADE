@@ -711,7 +711,7 @@ class Kernel:
         try:
             ctx = self.action_context
             m_info = self._parse_maintenance_request(request, ctx)
-            target_mod = m_info["module"] if m_info else self._find_target_module(request, ctx)
+            target_mod = m_info["module"] if m_info else self._find_target_module(request, ctx, _skip_parse=True)
             if target_mod:
                 mod_analysis = self._analyze_target_module(target_mod, ctx, request, maintenance_info=m_info)
                 self._state = KernelState.COMPLETED
@@ -2132,11 +2132,20 @@ class Kernel:
             "confidence": "high",
         }
 
-    def _find_target_module(self, request: str, ctx) -> Optional[Any]:
+    def _find_target_module(self, request: str, ctx, _skip_parse: bool = False) -> Optional[Any]:
         """Find a Module in workspace matching the request, or None."""
-        m_info = self._parse_maintenance_request(request, ctx)
-        if m_info:
-            return m_info["module"]
+        if not _skip_parse:
+            m_info = self._parse_maintenance_request(request, ctx)
+            if m_info:
+                return m_info["module"]
+
+        import re
+        request_lower = request.lower()
+        m_matches = re.findall(r'([A-Za-z0-9_]+\.m)\b', request, re.IGNORECASE)
+        kw_match = re.search(r'\b(?:module|maintain)\s+([A-Za-z0-9_]+(?:\.m)?)\b', request, re.IGNORECASE)
+        has_scan_kw = any(kw in request_lower for kw in ("analyze", "inspect", "check", "maintain", "debug", "audit", "review"))
+        if not m_matches and not kw_match and not has_scan_kw:
+            return None
 
         try:
             snap = ctx.snapshot
@@ -2145,8 +2154,6 @@ class Kernel:
         except Exception:
             return None
 
-        import re
-        m_matches = re.findall(r'([A-Za-z0-9_]+\.m)\b', request, re.IGNORECASE)
         for m_name in m_matches:
             mod = snap.get_module(m_name)
             if mod:
@@ -2156,7 +2163,6 @@ class Kernel:
                     if m.name.lower() == m_name.lower():
                         return m
 
-        kw_match = re.search(r'\b(?:module|maintain)\s+([A-Za-z0-9_]+(?:\.m)?)\b', request, re.IGNORECASE)
         if kw_match:
             candidate = kw_match.group(1)
             for m_name in (candidate, candidate + ".m" if not candidate.endswith(".m") else candidate):
@@ -3788,6 +3794,11 @@ class Kernel:
         has_marker = any(m in req for m in self._QUESTION_MARKERS)
         if not has_marker and not self._extract_caa_candidates(req):
             return False
+        # Fast deterministic path: avoid remote HTTPS latency when explicit
+        # question wording already identifies a knowledge query (jev_judge
+        # contract: never add latency to non-degraded deterministic paths).
+        if any(m in req for m in self._FALLBACK_QUESTION_MARKERS):
+            return True
         try:
             import jev_judge
             verdict = jev_judge.is_knowledge_question(req)
@@ -3795,7 +3806,7 @@ class Kernel:
             verdict = None
         if verdict and verdict.get("probability") is not None:
             return bool(verdict["probability"] >= 0.5)
-        return any(m in req for m in self._FALLBACK_QUESTION_MARKERS)
+        return False
 
     def _lookup_knowledge(self, request: str, include_content: bool = False,
                           defer_to_dic: bool = False) -> dict:
