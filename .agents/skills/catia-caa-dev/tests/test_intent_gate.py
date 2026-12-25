@@ -719,6 +719,20 @@ def main():
     finally:
         repo.cleanup()
 
+    # ── 27. Human output — --warn-only PASS stays quiet ──
+    print("\n[27] Human output — --warn-only PASS stays quiet")
+    repo = TempRepo()
+    try:
+        repo.write("notes.md", "hello\n")
+        repo.stage("notes.md")
+        pw = subprocess.run([sys.executable, str(GATE), "--workspace", str(repo.root), "--warn-only"], capture_output=True, text=True)
+        check("--warn-only PASS exits 0", pw.returncode == 0, pw.stderr)
+        check("--warn-only PASS prints nothing", pw.stdout == "", repr(pw.stdout))
+        pa = subprocess.run([sys.executable, str(GATE), "--workspace", str(repo.root)], capture_output=True, text=True)
+        check("authoritative PASS still prints RESULT: PASS", pa.returncode == 0 and "RESULT: PASS" in pa.stdout, repr(pa.stdout))
+    finally:
+        repo.cleanup()
+
     # ── Summary ────────────────────────────────────────────────────
     print("\n" + "=" * 70)
     total = PASSED + FAILED

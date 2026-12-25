@@ -544,8 +544,10 @@ def bless(
 # ─── Reporting ───────────────────────────────────────────────────────
 
 
-def _print_human(result: dict, gate_py: Path) -> int:
+def _print_human(result: dict, gate_py: Path, quiet_pass: bool = False) -> int:
     gate = result["gate"]
+    if quiet_pass and gate == "PASS":
+        return 0
     workspace = result["workspace"]
 
     print("CADE Intent Gate")
@@ -730,7 +732,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["gate"] in ("PASS", "WARN", "DEGRADED") else 1
 
-    return _print_human(result, Path(__file__).resolve())
+    return _print_human(result, Path(__file__).resolve(), quiet_pass=args.warn_only)
 
 
 if __name__ == "__main__":

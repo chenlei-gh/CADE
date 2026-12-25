@@ -707,6 +707,49 @@ def main():
             flt_missing == ["NonEmpty.CATNls"],
             str(flt_missing),
         )
+
+        # 8. ChangeSet preserves original EOL (LF vs CRLF) & GBK+LF
+        eol_ws = tmp_root / "eol_ws"
+        eol_ws.mkdir(parents=True, exist_ok=True)
+        lf_cpp = eol_ws / "LfSample.cpp"
+        lf_cpp.write_bytes(b"int a = 1;\nint b = 2;\n")
+        crlf_cpp = eol_ws / "CrlfSample.cpp"
+        crlf_cpp.write_bytes(b"int a = 1;\r\nint b = 2;\r\n")
+        gbk_dir = eol_ws / "Simplified_Chinese"
+        gbk_dir.mkdir(parents=True, exist_ok=True)
+        gbk_lf = gbk_dir / "Msg.CATNls"
+        gbk_lf.write_bytes(("Title = 你好;\n").encode("gbk"))
+        new_cpp = eol_ws / "NewFile.cpp"
+        cs_eol = ChangeSet(action="eol_preserve", description="preserve eol")
+        cs_eol.add_modify(lf_cpp, "int a = 1;\nint b = 3;\n")
+        cs_eol.add_modify(crlf_cpp, "int a = 1;\nint b = 3;\n")
+        cs_eol.add_modify(gbk_lf, "Title = 世界;\n")
+        cs_eol.add_create(new_cpp, "int x = 0;\n")
+        res_eol = cs_eol.apply(workspace_root=eol_ws)
+        ck("ChangeSet.apply EOL succeeds", res_eol.get("execution", {}).get("status") == "success", str(res_eol))
+        ck("ChangeSet.apply mixed EOL postconditions pass", res_eol.get("verification", {}).get("status") == "passed", str(res_eol.get("verification")))
+        ck("ChangeSet modify preserves LF", lf_cpp.read_bytes() == b"int a = 1;\nint b = 3;\n")
+        ck("ChangeSet modify preserves CRLF", crlf_cpp.read_bytes() == b"int a = 1;\r\nint b = 3;\r\n")
+        ck("ChangeSet modify preserves GBK+LF", gbk_lf.read_bytes() == ("Title = 世界;\n").encode("gbk"))
+        ck("ChangeSet create defaults to CRLF", new_cpp.read_bytes() == b"int x = 0;\r\n")
+        cs_patch = ChangeSet(action="eol_patch", description="patch eol")
+        cs_patch.add_patch(Patch(file=lf_cpp, operation="insert_after", target="int a = 1;", content="int mid = 9;"))
+        res_patch = cs_patch.apply(workspace_root=eol_ws)
+        ck("ChangeSet patch succeeds", res_patch.get("execution", {}).get("status") == "success", str(res_patch))
+        ck("ChangeSet patch preserves LF", b"\r\n" not in lf_cpp.read_bytes() and b"int mid = 9;\n" in lf_cpp.read_bytes())
+        # 9. build._compute_warning_diff
+        import build as _build_mod
+        wd_ws = tmp_root / "warn_diff_ws"
+        wd_ws.mkdir(parents=True, exist_ok=True)
+        w1 = {"file": "a.cpp", "line": 10, "code": "C4100", "message": "unused"}
+        w2 = {"file": "b.cpp", "line": 20, "code": "C4244", "message": "conv"}
+        d1 = _build_mod._compute_warning_diff(wd_ws, "ModA.m", [w1], update_baseline=True)
+        ck("warning_diff first run no baseline", d1["has_baseline"] is False and d1["new_count"] == 1, str(d1))
+        w1m = {"file": "a.cpp", "line": 99, "code": "C4100", "message": "unused"}
+        d2 = _build_mod._compute_warning_diff(wd_ws, "ModA.m", [w1m, w2], update_baseline=False)
+        ck("warning_diff ignores line shift and detects new", d2["has_baseline"] is True and d2["baseline_count"] == 1 and d2["new_count"] == 1, str(d2))
+        d3 = _build_mod._compute_warning_diff(wd_ws, "ModA.m", [], update_baseline=True)
+        ck("warning_diff detects resolved", d3["has_baseline"] is True and d3["resolved_count"] == 1 and d3["new_count"] == 0, str(d3))
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 

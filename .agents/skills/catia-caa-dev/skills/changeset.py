@@ -45,6 +45,17 @@ def _text_encoding_for(path: Path) -> str:
     return text_encoding_for(path)
 
 
+def _detect_line_ending(raw: Optional[bytes]) -> bytes:
+    """Return LF if an existing file is predominantly LF, else CRLF."""
+    if not raw:
+        return b"\r\n"
+    crlf_count = raw.count(b"\r\n")
+    lf_only_count = raw.count(b"\n") - crlf_count
+    if lf_only_count > crlf_count:
+        return b"\n"
+    return b"\r\n"
+
+
 # ─── Patch ───────────────────────────────────────────────────────
 
 
@@ -557,7 +568,8 @@ class ChangeSet:
             # 5. Modify files
             for path_str, content in self.modified.items():
                 mp = Path(path_str)
-                mp.write_bytes(self._expected_text_bytes(mp, content))
+                orig_raw = self._backups.get(path_str, (None, None))[1]
+                mp.write_bytes(self._expected_text_bytes(mp, content, raw_orig=orig_raw))
                 applied_modified.append(path_str)
                 result["modified"].append(path_str)
 
@@ -599,12 +611,21 @@ class ChangeSet:
         )
         return result
 
-    def _expected_text_bytes(self, path: Path, content: str) -> bytes:
-        """Bytes apply() emits for text. Must match the writer exactly."""
+    def _expected_text_bytes(
+        self, path: Path, content: str, raw_orig: Optional[bytes] = None
+    ) -> bytes:
+        """Bytes apply() emits for text. Must match the writer exactly.
+
+        Preserves the original file line ending (LF vs CRLF) when raw_orig
+        is supplied; defaults to CRLF for new files or files without newlines.
+        """
         enc = _text_encoding_for(path)
-        return content.encode(enc, errors="strict").replace(b"\n", b"\r\n").replace(
-            b"\r\r\n", b"\r\n"
-        )
+        encoded = content.encode(enc, errors="strict")
+        # GBK double-byte trailing bytes (0x40..0xFE) never collide with 0x0A/0x0D.
+        normalized = encoded.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        if _detect_line_ending(raw_orig) == b"\r\n":
+            return normalized.replace(b"\n", b"\r\n")
+        return normalized
 
     def _verify_postconditions(
         self,
@@ -658,7 +679,10 @@ class ChangeSet:
             if not path.is_file():
                 add("modified_exists", path_str, "failed", "file missing after apply")
                 continue
-            expected = self._expected_text_bytes(path, self.modified.get(path_str, ""))
+            orig_raw = self._backups.get(path_str, (None, None))[1]
+            expected = self._expected_text_bytes(
+                path, self.modified.get(path_str, ""), raw_orig=orig_raw
+            )
             actual = path.read_bytes()
             if actual != expected:
                 add(
@@ -915,7 +939,7 @@ class ChangeSet:
                 del lines[patch.line_start - 1 : patch.line_end]
 
         patch.file.write_bytes(
-            self._expected_text_bytes(patch.file, "\n".join(lines))
+            self._expected_text_bytes(patch.file, "\n".join(lines), raw_orig=raw)
         )
 
     # ── Serialization ──────────────────────────────────────────────

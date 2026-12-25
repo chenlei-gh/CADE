@@ -1952,6 +1952,66 @@ def _scope_mkmk_options_to_module(options: str, module_selector: str = "") -> st
     return " ".join(t for t in options.split() if t != "-a")
 
 
+def _warning_fingerprint(warning: Dict[str, Any]) -> str:
+    """Stable warning identity ignoring line numbers (file|code|message)."""
+    fpath = str(warning.get("file") or "").replace("\\", "/").strip()
+    code = str(warning.get("code") or "").strip()
+    msg = " ".join(str(warning.get("message") or "").split())
+    return f"{fpath}|{code}|{msg}"
+
+
+def _compute_warning_diff(
+    workspace_root: Path,
+    scope_key: str,
+    warnings: List[Dict[str, Any]],
+    update_baseline: bool = False,
+) -> Dict[str, Any]:
+    """Diff current warnings against last successful build baseline (fail-open)."""
+    current_fps = sorted({_warning_fingerprint(w) for w in (warnings or [])})
+    current_set = set(current_fps)
+    try:
+        from utils import Cache as _BaselineCache
+        bl_cache = _BaselineCache("warning_baseline.json", workspace_root=workspace_root)
+        data = bl_cache.load()
+        if not isinstance(data, dict):
+            data = {}
+        scopes = data.get("scopes") if isinstance(data.get("scopes"), dict) else {}
+        prev_list = scopes.get(scope_key)
+        has_baseline = isinstance(prev_list, list)
+        if has_baseline:
+            prev_set = set(str(x) for x in prev_list)
+            baseline_fps = sorted(current_set & prev_set)
+            new_fps = sorted(current_set - prev_set)
+            resolved_fps = sorted(prev_set - current_set)
+        else:
+            baseline_fps = []
+            new_fps = current_fps
+            resolved_fps = []
+        if update_baseline:
+            scopes[scope_key] = current_fps
+            data["scopes"] = scopes
+            bl_cache.save(data)
+        return {
+            "scope": scope_key,
+            "has_baseline": has_baseline,
+            "baseline_count": len(baseline_fps),
+            "new_count": len(new_fps),
+            "resolved_count": len(resolved_fps),
+            "new": new_fps[:20],
+            "resolved": resolved_fps[:20],
+        }
+    except Exception:
+        return {
+            "scope": scope_key,
+            "has_baseline": False,
+            "baseline_count": 0,
+            "new_count": len(current_fps),
+            "resolved_count": 0,
+            "new": current_fps[:20],
+            "resolved": [],
+        }
+
+
 def build_workspace(
     workspace_path: Path, options: str = "-u -a", timeout: int = 600,
     skip_gate: bool = False,
@@ -2481,6 +2541,16 @@ def build_workspace(
                 audit_state=ProvenanceAuditState.FAILED,
                 reason="internal_audit_exception",
                 error_type=type(e).__name__,
+            )
+
+        # Compare non-codepage warnings against previous successful build baseline
+        if not is_dry_run:
+            scope_key = effective_target_module or "__workspace__"
+            build_result["warning_diff"] = _compute_warning_diff(
+                workspace_root=resolved_root,
+                scope_key=scope_key,
+                warnings=parsed.get("warnings", []),
+                update_baseline=(build_result.get("status") == "success"),
             )
 
         # Associate build result with active maintenance context if present and authorized (P3-A.1 / P3-A.2)

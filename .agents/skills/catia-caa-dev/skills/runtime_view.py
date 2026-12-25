@@ -269,6 +269,7 @@ def _verify_dico_syntax(
     except Exception:
         return {
             "valid_syntax": False,
+            "empty": True,
             "entry_count": 0,
             "syntax_errors": 1,
             "mentions_target_module": False if target_module else None,
@@ -276,7 +277,8 @@ def _verify_dico_syntax(
         }
 
     return {
-        "valid_syntax": (entries_count > 0 and syntax_errors == 0),
+        "valid_syntax": (syntax_errors == 0),
+        "empty": (entries_count == 0),
         "entry_count": entries_count,
         "syntax_errors": syntax_errors,
         "mentions_target_module": mentions_target if target_module else None,
@@ -393,14 +395,19 @@ def check_runtime_view_l1(
             target_registration_found = any(r.get("valid_syntax") and r.get("target_registration_found") for r in dico_reports)
 
     # General syntax validity of DICOs
-    any_valid_dico = any(r["valid_syntax"] for r in dico_reports)
+    dico_syntax_valid = bool(dico_reports) and all(r["valid_syntax"] for r in dico_reports)
+    empty_dico_count = sum(1 for r in dico_reports if r.get("empty"))
+    has_nonempty_dico = any(
+        r["valid_syntax"] and not r.get("empty", False) and r.get("entry_count", 0) > 0
+        for r in dico_reports
+    )
 
     # Evaluation
     # If target_module or target_framework is specified, it MUST have a valid PE DLL AND be declared in a valid DICO.
     if target_module or target_framework:
         passed = target_dll_found and target_dll_valid_pe and target_dico_bound
     else:
-        passed = len(pe_valid_dlls) > 0 and any_valid_dico
+        passed = len(pe_valid_dlls) > 0 and dico_syntax_valid and has_nonempty_dico
 
     return {
         "level": "L1",
@@ -431,7 +438,8 @@ def check_runtime_view_l1(
                 },
                 "dico": {
                     "count": len(dico_files),
-                    "valid_syntax": any_valid_dico,
+                    "valid_syntax": dico_syntax_valid,
+                    "empty_count": empty_dico_count,
                     "reports": dico_reports,
                 },
             },

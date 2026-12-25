@@ -668,6 +668,25 @@ ck("R-08: fitting buffer is complete",
    _psapi_buffer_status(100, 4096, 0, 4) == "complete")
 
 
+
+# Empty .dico & aggregate syntax consistency (#4)
+with tempfile.TemporaryDirectory() as _dt:
+    _w = Path(_dt)
+    (_w / "win_b64/code/bin").mkdir(parents=True)
+    (_w / "win_b64/code/dictionary").mkdir(parents=True)
+    (_w / "win_b64/code/bin/Good.dll").write_bytes(make_valid_pe())
+    (_w / "win_b64/code/dictionary/EmptyLib.dico").write_bytes(b"# empty dictionary\n")
+    _r0 = check_runtime_view_l1(_w, architecture="win_b64")
+    _er = _r0["evidence"]["dico_reports"][0]
+    ck("DICO empty file valid_syntax=True and empty=True", _er["valid_syntax"] is True and _er["empty"] is True and _er["entry_count"] == 0 and _er["syntax_errors"] == 0, str(_er))
+    ck("DICO all-empty workspace FAILs overall", _r0["status"] == "FAIL" and _r0["evidence"]["assets"]["dico"]["valid_syntax"] is True, str(_r0))
+    (_w / "win_b64/code/dictionary/Good.dico").write_bytes(b"MyComp MyIface libGood\n")
+    _r1 = check_runtime_view_l1(_w, architecture="win_b64")
+    ck("DICO valid+empty PASSes with empty_count=1", _r1["status"] == "PASS" and _r1["evidence"]["assets"]["dico"]["valid_syntax"] is True and _r1["evidence"]["assets"]["dico"]["empty_count"] == 1, str(_r1["evidence"]["assets"]["dico"]))
+    (_w / "win_b64/code/dictionary/Broken.dico").write_bytes(b"only_two tokens\n")
+    _r2 = check_runtime_view_l1(_w, architecture="win_b64")
+    ck("DICO valid+broken FAILs and aggregate valid_syntax=False", _r2["status"] == "FAIL" and _r2["evidence"]["assets"]["dico"]["valid_syntax"] is False, str(_r2["evidence"]["assets"]["dico"]))
+
 print("\n" + "=" * 70)
 print(f"  Result: {passed}/{total} tests passed ({'ALL PASS' if passed == total else 'SOME FAILED'})")
 print("=" * 70)
