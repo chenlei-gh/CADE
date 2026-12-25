@@ -455,6 +455,13 @@ class Kernel:
                 pass
 
 
+        # Phase 1.5: Dedicated GenerateIcon handler (when _handle_build_run didn't catch noun-only phrases)
+        typed_req_pre = getattr(clarification, 'typed_requirement', None) if clarification else None
+        if typed_req_pre and getattr(typed_req_pre, 'recommended_intent_type', None) == "GenerateIcon":
+            icon_parsed = self._parse_icon_request(request, allow_noun_only=True)
+            if icon_parsed is not None:
+                return self._build_icon_result(icon_parsed, preview=preview)
+
         # Phase 2: Intent → Plan → Generate
         self._state = KernelState.PLANNING
         plan = self._build_develop_plan(request, clarification=clarification)
@@ -2946,6 +2953,7 @@ class Kernel:
             "caa_batch",
             "runtime_view",
             "setup_prerequisites",
+            "generate_icon",
             "dev",
         )
         if action not in allowed_actions:
@@ -2986,6 +2994,7 @@ class Kernel:
             "caa_batch": {"param_file", "dry_run", "timeout"},
             "runtime_view": set(),
             "setup_prerequisites": set(),
+            "generate_icon": {"tool_name", "framework", "input_image", "stem", "metaphor", "badge"},
             "dev": set(),
         }
         unknown_keys = set(params.keys()) - allowed_params.get(action, set())
@@ -3236,6 +3245,9 @@ class Kernel:
                 "data": res if isinstance(res, dict) else {},
                 "message": res.get("message", "Workspace prerequisites configured.") if isinstance(res, dict) else "Workspace prerequisites configured.",
             }
+
+        elif action == "generate_icon":
+            return self._execute_icon_request(params, curr_ws=curr_ws)
 
         elif action == "dev":
             if params:
@@ -4051,6 +4063,297 @@ class Kernel:
         except Exception:
             return [], []
 
+    # ─── Icon Generation / Deployment Helpers ─────────────────
+
+    _ICON_STOPWORDS = frozenset({
+        "icon", "icons", "logo", "logos", "hd", "high", "def", "definition",
+        "png", "jpg", "jpeg", "bmp", "webp", "svg", "ico", "file", "image", "img",
+        "a", "an", "the", "for", "to", "of", "in", "on", "with", "from", "into",
+        "using", "by", "my", "this", "that", "new", "old", "custom", "tool",
+        "cmd", "command", "framework", "fw", "edu", "workspace", "ws",
+        "generate", "create", "make", "deploy", "build", "remaster", "replace",
+        "update", "swap", "redraw", "refresh", "upgrade", "optimize", "design",
+        "draw", "render", "convert", "change", "set", "regenerate", "redo", "polish",
+        "please", "help", "me", "can", "you", "one", "crisp", "sharp", "highres",
+        "resolution", "resource", "resources", "catrsc", "caa", "catia", "v5",
+        "normal", "large", "badge", "metaphor", "stem", "and", "or", "as", "it",
+        "is", "be", "give", "put", "add", "fix",
+    })
+    _ICON_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".webp", ".svg", ".ico"})
+
+    def _parse_icon_request(self, request: str, allow_noun_only: bool = False) -> Optional[dict]:
+        """Parse an icon/logo generation or deployment request. Returns None if not an icon action."""
+        import re
+
+        request_lower = request.lower()
+        if not any(kw in request_lower for kw in ("icon", "图标", "logo", "徽标")):
+            return None
+
+        # Avoid hijacking composite scaffold/create requests whose primary intent is
+        # creating a command, dialog, workbench, feature, interface, extension, etc.
+        composite_en = re.search(
+            r'\b(?:create|new|add|build|make|implement|scaffold|develop|generate)\s+'
+            r'(?:a\s+|an\s+|the\s+)?(?:caa\s+)?'
+            r'(?:command|dialog|panel|workbench|feature|interface|extension|module|framework|addin|add-in)\b',
+            request_lower,
+        )
+        composite_cn = re.search(
+            r'(?:创建|新建|添加|开发|生成|实现|制作)(?:一个|个)?(?:带|含|有|附带)?(?:高清)?'
+            r'(?:图标|logo|徽标)?(?:的)?(?:命令|对话框|面板|界面|工作台|插件|特征|接口|扩展|模块|框架)',
+            request_lower,
+        )
+        if composite_en or composite_cn:
+            return None
+
+        en_verbs = (
+            "generate", "create", "make", "deploy", "build", "remaster", "replace",
+            "update", "swap", "redraw", "refresh", "upgrade", "optimize", "design",
+            "draw", "render", "convert", "change", "set", "regenerate", "redo", "polish",
+        )
+        cn_verbs = (
+            "生成", "制作", "创建", "部署", "换", "替换", "更新", "重制", "优化",
+            "重绘", "做", "画", "改", "设", "重做", "高清化", "美化", "升级",
+        )
+        has_verb = (
+            any(re.search(rf'\b{v}\b', request_lower) for v in en_verbs)
+            or any(kw in request_lower for kw in cn_verbs)
+        )
+        if not has_verb and not allow_noun_only:
+            return None
+
+        cleaned = request
+
+        # 1. Extract and strip external image path (quoted first, then unquoted)
+        input_image = None
+        img_patterns = (
+            r'"([^"]+\.(?:png|jpg|jpeg|bmp|webp|svg|ico))"',
+            r"'([^']+\.(?:png|jpg|jpeg|bmp|webp|svg|ico))'",
+            r'([A-Za-z]:[\\/][^\s"\']+\.(?:png|jpg|jpeg|bmp|webp|svg|ico))',
+            r'((?:\.{1,2}[\\/]|/)?[^\s"\']+\.(?:png|jpg|jpeg|bmp|webp|svg|ico))',
+        )
+        for pat in img_patterns:
+            m = re.search(pat, cleaned, flags=re.IGNORECASE)
+            if m:
+                input_image = m.group(1)
+                cleaned = cleaned[:m.start()] + " " + cleaned[m.end():]
+                break
+
+        # 2. Extract and strip explicit *.edu framework; only auto-select when exactly 1 exists
+        ws = self.workspace_root
+        edu_dirs = []
+        if ws and ws.exists():
+            edu_dirs = sorted(
+                (child for child in ws.iterdir() if child.is_dir() and child.name.endswith(".edu")),
+                key=lambda p: p.name.lower(),
+            )
+
+        explicit_fw_name = None
+        fw_match = None
+        edu_m = re.search(r'(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*\.edu)(?![A-Za-z0-9_])', cleaned, flags=re.IGNORECASE)
+        if edu_m:
+            explicit_fw_name = edu_m.group(1)
+            cleaned = cleaned[:edu_m.start()] + " " + cleaned[edu_m.end():]
+            matched_dir = next((d for d in edu_dirs if d.name.lower() == explicit_fw_name.lower()), None)
+            if matched_dir is not None:
+                fw_match = matched_dir
+            elif ws:
+                fw_match = ws / explicit_fw_name
+        elif len(edu_dirs) == 1:
+            fw_match = edu_dirs[0]
+
+        # 3. Extract tool_name with stopword filtering
+        def _is_valid_tool(tok: str) -> bool:
+            return bool(tok) and tok.lower() not in self._ICON_STOPWORDS
+
+        tool_name = None
+        candidate_patterns = (
+            r'\b(?:for|to|of)\s+(?:the\s+|command\s+|tool\s+|module\s+|cmd\s+)?([A-Za-z][A-Za-z0-9_]*)(?![A-Za-z0-9_])',
+            r'(?:给|为|把|对|替)\s*(?:命令|工具|模块|特征)?\s*([A-Za-z][A-Za-z0-9_]*)\s*(?:命令|工具|模块|特征)?',
+            r'(?:生成|制作|创建|部署|换|替换|更新|重制|重绘|优化|做|画|改)\s*(?:一个|个|张|套)?\s*(?:高清|新|新的)?\s*(?:叫|名为)?\s*([A-Za-z][A-Za-z0-9_]*)\s*(?:的)?\s*(?:高清|新)?\s*(?:图标|icon|logo|徽标)',
+            r'(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*)\s+(?:hd\s+|new\s+|high[-\s]?res\s+)?(?:icon|logo)(?![A-Za-z0-9_])',
+        )
+        for pat in candidate_patterns:
+            for m in re.finditer(pat, cleaned, flags=re.IGNORECASE):
+                cand = m.group(1)
+                if _is_valid_tool(cand):
+                    tool_name = cand
+                    break
+            if tool_name:
+                break
+
+        if not tool_name:
+            tokens = [t for t in re.findall(r'(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*)(?![A-Za-z0-9_])', cleaned) if _is_valid_tool(t)]
+            preferred = [t for t in tokens if any(c.isupper() for c in t) or "_" in t or len(t) >= 3]
+            if preferred:
+                tool_name = preferred[0]
+            elif tokens:
+                tool_name = tokens[0]
+
+        if not tool_name:
+            tool_name = "CustomTool"
+
+        return {
+            "tool_name": tool_name,
+            "framework": str(fw_match) if fw_match else None,
+            "input_image": input_image,
+            "framework_explicit": bool(explicit_fw_name),
+            "edu_count": len(edu_dirs),
+            "available_frameworks": [d.name for d in edu_dirs],
+        }
+
+    def _build_icon_result(self, parsed: dict, preview: bool = False) -> dict:
+        """Build preview ExecutionPlan or run icon generation/deployment directly."""
+        tool_name = parsed["tool_name"]
+        framework = parsed.get("framework")
+        input_image = parsed.get("input_image")
+
+        if preview:
+            params: dict = {
+                "tool_name": tool_name,
+                "framework": framework,
+            }
+            if input_image:
+                params["input_image"] = input_image
+
+            cmd_preview = f"cade icon {tool_name}"
+            if framework:
+                cmd_preview += f" --deploy {framework}"
+            if input_image:
+                cmd_preview += f" --image {input_image}"
+
+            preflight = {"workspace_valid": bool(self.workspace_root and self.workspace_root.exists())}
+            if parsed.get("edu_count", 0) > 1 and not parsed.get("framework_explicit"):
+                preflight["ambiguous_framework"] = True
+                preflight["available_frameworks"] = parsed.get("available_frameworks", [])
+
+            plan = {
+                "type": "execution_plan",
+                "version": 1,
+                "action": "generate_icon",
+                "workspace_root": str(self.workspace_root),
+                "parameters": params,
+                "command_preview": cmd_preview,
+                "preflight": preflight,
+                "planned_steps": ["render_master_512", "quantize_normal_22", "quantize_large_32", "deploy_resources"],
+                "file_preconditions": {},
+            }
+            plan["plan_digest"] = compute_plan_digest(plan)
+            self._state = KernelState.COMPLETED
+            return KernelResult(
+                status="pending_execution", mode="develop", state=self._state.value,
+                message=f"Execution plan generated for action 'generate_icon' ({tool_name}).",
+                data={"execute_plan": plan, "preview": True},
+            ).to_dict()
+
+        res = self._execute_icon_request(
+            {
+                "tool_name": tool_name,
+                "framework": framework,
+                "input_image": input_image,
+            },
+            curr_ws=self.workspace_root,
+        )
+        self._state = KernelState.COMPLETED if res.get("status") == "ok" else KernelState.FAILED
+        return KernelResult(
+            status=res.get("status", "error"),
+            mode="develop",
+            state=self._state.value,
+            message=res.get("message", f"Icon pipeline completed for {tool_name}."),
+            data=res.get("data", {}),
+        ).to_dict()
+
+    def _execute_icon_request(self, params: dict, curr_ws: Optional[Path] = None) -> dict:
+        """Validate icon parameters and execute generate_icon / deploy_icon safely."""
+        import re
+
+        ws = Path(curr_ws or self.workspace_root).resolve()
+
+        tool_name = params.get("tool_name")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            return {"status": "error", "message": "tool_name must be a non-empty string", "data": {}}
+        if ".." in tool_name or "/" in tool_name or "\\" in tool_name or ":" in tool_name or not re.match(r'^[A-Za-z0-9][A-Za-z0-9_.-]*$', tool_name):
+            return {"status": "error", "message": f"Invalid tool_name: '{tool_name}'", "data": {}}
+
+        for opt_key in ("stem", "metaphor", "badge"):
+            val = params.get(opt_key)
+            if val is not None and not isinstance(val, str):
+                return {"status": "error", "message": f"{opt_key} must be a string or null", "data": {}}
+
+        stem = params.get("stem")
+        metaphor = params.get("metaphor")
+        badge = params.get("badge")
+
+        # Validate framework (must be an existing *.edu subdirectory inside workspace)
+        fw_raw = params.get("framework")
+        fw_dir = None
+        if fw_raw is not None:
+            if not isinstance(fw_raw, str) or not fw_raw.strip():
+                return {"status": "error", "message": "framework must be a non-empty string or null", "data": {}}
+            if ".." in Path(fw_raw).parts:
+                return {"status": "error", "message": f"framework path traversal is forbidden: '{fw_raw}'", "data": {}}
+            fw_cand = Path(fw_raw)
+            fw_resolved = fw_cand.resolve() if fw_cand.is_absolute() else (ws / fw_cand).resolve()
+            try:
+                fw_resolved.relative_to(ws)
+            except ValueError:
+                return {"status": "error", "message": f"framework must be inside workspace: '{fw_raw}'", "data": {}}
+            if not fw_resolved.name.endswith(".edu"):
+                return {"status": "error", "message": f"framework must end with .edu: '{fw_raw}'", "data": {}}
+            if not fw_resolved.is_dir():
+                return {"status": "error", "message": f"framework directory does not exist: '{fw_raw}'", "data": {}}
+            fw_dir = fw_resolved
+
+        # Validate input_image
+        img_raw = params.get("input_image")
+        img_path = None
+        if img_raw is not None:
+            if not isinstance(img_raw, str) or not img_raw.strip():
+                return {"status": "error", "message": "input_image must be a non-empty string or null", "data": {}}
+            img_cand = Path(img_raw)
+            if img_cand.suffix.lower() not in self._ICON_IMAGE_EXTS:
+                return {"status": "error", "message": f"Unsupported input_image extension: '{img_cand.suffix}'", "data": {}}
+            if not img_cand.is_absolute():
+                if ".." in img_cand.parts:
+                    return {"status": "error", "message": f"input_image path traversal is forbidden: '{img_raw}'", "data": {}}
+                img_resolved = (ws / img_cand).resolve()
+                try:
+                    img_resolved.relative_to(ws)
+                except ValueError:
+                    return {"status": "error", "message": f"Relative input_image must stay inside workspace: '{img_raw}'", "data": {}}
+            else:
+                img_resolved = img_cand.resolve()
+            if not img_resolved.is_file():
+                return {"status": "error", "message": f"input_image file does not exist: '{img_raw}'", "data": {}}
+            img_path = img_resolved
+
+        try:
+            from icon_studio import generate_icon, deploy_icon
+        except ImportError as e:
+            return {"status": "error", "message": f"icon_studio unavailable: {e}", "data": {}}
+
+        if fw_dir is not None:
+            r = deploy_icon(
+                tool_name=tool_name,
+                framework_dir=fw_dir,
+                stem=stem,
+                metaphor=metaphor,
+                badge=badge,
+                input_image=img_path,
+            )
+        else:
+            r = generate_icon(
+                stem_or_name=stem or tool_name,
+                metaphor=metaphor,
+                badge=badge,
+                input_image=img_path,
+            )
+        is_ok = isinstance(r, dict) and r.get("status") in ("SUCCESS", "PASS", "ok")
+        return {
+            "status": "ok" if is_ok else "error",
+            "message": f"Icon pipeline completed for {tool_name}." if is_ok else f"Icon pipeline failed for {tool_name}.",
+            "data": r if isinstance(r, dict) else {},
+        }
+
     # ─── Build / Run / Support Routing ─────────────────────────
 
     def _handle_build_run(self, request: str, preview: bool = False) -> Optional[dict]:
@@ -4171,58 +4474,9 @@ class Kernel:
             pass
 
         # Icon Generation / Deployment
-        try:
-            if any(kw in request_lower for kw in ("icon", "图标", "logo")) and any(
-                kw in request_lower for kw in ("generate", "create", "make", "deploy", "build", "生成", "制作", "创建", "部署", "换", "替换", "更新", "高清", "高清化")
-            ):
-                from icon_studio import UniversalIconStudio, generate_icon, deploy_icon  # noqa: F401
-                name_match = re.search(r'(?:给|为|把|对)?\s*([A-Za-z][A-Za-z0-9_]*)\s*(?:命令|工具|模块|特征)?\s*(?:生成|制作|创建|部署|换|替换|更新|的高清)?\s*(?:图标|icon|logo)', request)
-                if not name_match:
-                    name_match = re.search(r'(?:生成|制作|创建|部署|换|替换|更新)\s*(?:一个)?\s*(?:叫|名为)?\s*([A-Za-z][A-Za-z0-9_]*)\s*(?:的)?\s*(?:图标|icon|logo)', request)
-                tool_name = name_match.group(1) if name_match else "CustomTool"
-
-                fw_match = None
-                ws = self.workspace_root
-                if ws and ws.exists():
-                    for child in ws.iterdir():
-                        if child.is_dir() and child.name.endswith(".edu"):
-                            fw_match = child
-                            break
-
-                if preview:
-                    plan = {
-                        "type": "execution_plan",
-                        "version": 1,
-                        "action": "generate_icon",
-                        "workspace_root": str(self.workspace_root),
-                        "parameters": {
-                            "tool_name": tool_name,
-                            "framework": str(fw_match) if fw_match else None,
-                        },
-                        "command_preview": f"cade icon {tool_name}" + (f" --deploy {fw_match}" if fw_match else ""),
-                        "preflight": {"workspace_valid": bool(self.workspace_root.exists())},
-                        "planned_steps": ["render_master_512", "quantize_normal_22", "quantize_large_32", "deploy_resources"],
-                        "file_preconditions": {},
-                    }
-                    plan["plan_digest"] = compute_plan_digest(plan)
-                    self._state = KernelState.COMPLETED
-                    return KernelResult(
-                        status="pending_execution", mode="develop", state=self._state.value,
-                        message=f"Execution plan generated for action 'generate_icon' ({tool_name}).",
-                        data={"execute_plan": plan, "preview": True},
-                    ).to_dict()
-
-                if fw_match:
-                    r = deploy_icon(tool_name=tool_name, framework_dir=fw_match)
-                else:
-                    r = generate_icon(stem_or_name=tool_name)
-                self._state = KernelState.COMPLETED
-                st_val = "ok" if r.get("status") in ("SUCCESS", "PASS", "ok") else "error"
-                return KernelResult(status=st_val,
-                    mode="develop", state=self._state.value,
-                    message=f"Icon pipeline completed for {tool_name}.", data=r).to_dict()
-        except ImportError:
-            pass
+        icon_parsed = self._parse_icon_request(request, allow_noun_only=False)
+        if icon_parsed is not None:
+            return self._build_icon_result(icon_parsed, preview=preview)
 
         # Run
         try:

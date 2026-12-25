@@ -1573,7 +1573,7 @@ class UniversalIconStudio:
                 badge = b_cand
                 break
 
-        if any(k in lower for k in ("datestamp", "date", "stamp", "clock", "calendar", "time", "logo")):
+        if any(k in lower for k in ("datestamp", "date", "stamp", "clock", "calendar", "time")):
             return "stamp_clock", badge
         if any(k in lower for k in ("parttoasm", "part_to_asm", "assemble", "assembly", "asm")):
             return "part_to_asm", badge

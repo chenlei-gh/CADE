@@ -75,14 +75,15 @@ TOOLS = [
             "Create, generate, build, or deploy CATIA CAA V5/B28 components from natural language (EN/CN). "
             "Use for: creating CAA commands, dialogs (CATDlgDialog/CATDlgNotify), workbenches, "
             "features, interfaces, extensions, modules, and frameworks. "
-            "Also handles: full/incremental workspace builds, CATIA (CNEXT) runtime startup, and prerequisite setup. "
+            "Also handles: full/incremental workspace builds, CATIA (CNEXT) runtime startup, prerequisite setup, "
+            "and HD icon/logo generation, external image remastering, or deployment to CATRsc resources. "
             "Kernel automatically generates compliant CAA C++ source/headers, Imakefile.mk, and IdentityCard, "
             "with automatic rollback snapshots before applying changes. "
             "To apply one already-generated ChangeSet, pass that object as changeset and omit request. "
-            "To execute an authorized build, run, macro, or batch, pass execute_plan and omit request. "
+            "To execute an authorized build, run, macro, batch, or generate_icon plan, pass execute_plan and omit request. "
             "request, changeset, and execute_plan are mutually exclusive. "
             'Examples: "create command ExportBOM in CAABOMToolCmd.m", '
-            '"在 CAABOMToolCmd.m 中创建对话框面板", "build workspace", "start CATIA".'
+            '"在 CAABOMToolCmd.m 中创建对话框面板", "generate HD icon for ExportBOM", "build workspace", "start CATIA".'
         ),
         "inputSchema": {
             "type": "object",

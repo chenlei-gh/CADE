@@ -194,7 +194,12 @@ class RequirementsClarifier:
                          "监听", "回调", "事件", "通知", "变更", "结构变化"],
         "knowledge": ["parameter", "attribute", "relation", "formula", "cke", "userparameter",
                       "参数", "属性", "公式", "知识", "自定义属性"],
-        "icon": ["icon", "图标", "logo", "高清图标", "更换图标", "制作图标", "生成图标", "换图标", "部署图标"],
+        "icon": ["icon", "图标", "logo", "徽标", "高清图标", "高清logo", "更换图标", "替换图标",
+                 "更新图标", "制作图标", "生成图标", "重制图标", "重绘图标", "优化图标",
+                 "重制logo", "优化logo", "更新logo", "替换logo", "换logo",
+                 "换图标", "部署图标", "画图标", "做图标",
+                 "remaster icon", "remaster logo", "replace icon", "replace logo",
+                 "redraw icon", "refresh icon", "upgrade icon", "update icon"],
     }
 
     def analyze(self, request: str) -> ClarificationResult:
@@ -297,9 +302,10 @@ class RequirementsClarifier:
         # value dependency / selection cardinality). Domain-agnostic: triggers
         # only on selection/edit/constraint signals, so non-UI requests pass
         # through unchanged.
-        ui_result = UIGeneratorClarifier().analyze(request)
-        resolved.update(ui_result.resolved)
-        unresolved.extend(ui_result.unresolved)
+        if not (domain == "icon" and typed_req.recommended_intent_type == "GenerateIcon"):
+            ui_result = UIGeneratorClarifier().analyze(request)
+            resolved.update(ui_result.resolved)
+            unresolved.extend(ui_result.unresolved)
 
         # Provide candidate paths when ambiguity remains and no decisions are open
         if not unresolved and typed_req.ambiguity_state in ("UNKNOWN", "AMBIGUOUS"):
@@ -425,7 +431,13 @@ class RequirementsClarifier:
         """Detect all matched CAA domains with scores, sorted descending."""
         scores = {}
         for domain, keywords in self.DOMAIN_KEYWORDS.items():
-            score = sum(1 for kw in keywords if kw in request)
+            score = 0
+            for kw in keywords:
+                if kw == "rep":
+                    if re.search(r'(?:(?<![a-z])rep(?![a-z])|giverep|representation|catrep)', request):
+                        score += 1
+                elif kw in request:
+                    score += 1
             if score > 0:
                 scores[domain] = score
 
@@ -446,6 +458,7 @@ class RequirementsClarifier:
         """Extract the primary goal from the request"""
         # Extract first meaningful sentence or phrase
         goals = {
+            "icon": any(k in request for k in ("icon", "图标", "logo", "徽标")),
             "create": "create" in request,
             "export": "export" in request or "导出" in request,
             "analyze": "analyze" in request or "分析" in request or "diagnos" in request,
@@ -453,7 +466,6 @@ class RequirementsClarifier:
             "fix": "fix" in request or "repair" in request or "修复" in request,
             "statistics": "statistic" in request or "统计" in request,
             "visualize": "visualiz" in request or "color" in request or "着色" in request or "高亮" in request or "表现" in request,
-            "icon": any(k in request for k in ("icon", "图标", "logo")),
             "notify": "listen" in request or "callback" in request or "监听" in request or "回调" in request or "通知" in request,
             "attribute": "attribute" in request or "param" in request or "属性" in request or "参数" in request,
         }

@@ -114,15 +114,20 @@ capabilities:
       - 换图标
       - 更换图标
       - 替换图标
+      - 更新图标
+      - 重制图标
+      - 优化图标
       - 高清图标
       - 工具图标
       - Logo图标
       - deploy icon
       - generate icon
+      - replace icon
+      - remaster logo
       - icon studio
       - 图标生成
     bindings:
-      cli: cade icon <name> [workspace] [--deploy <fw>] [--stem <stem>] [--metaphor <m>] [--image <img>]
+      cli: cade icon <name> [--deploy <fw>] [--stem <stem>] [--metaphor <m>] [--badge <b>] [--image <img>] [--out-dir <dir>]
       python: icon_studio.generate_icon
     note: 支持 stamp_clock/part_to_asm/bom_table/color_swatch/name_card/cube_solid 隐喻与任意外部图片高清重制，严格遵循 CATIA V5 8-bit 调色板 Palette[0]=#C0C0C0 透明契约
 

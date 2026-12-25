@@ -1196,6 +1196,147 @@ try:
           _o_ext_bundle["manifest"]["lint_png"]["png_512"]["status"] == "PASS",
           str(_o_ext_bundle["manifest"]["lint_png"]["png_512"]))
 
+    # ── Section P: Icon Activation & execute_plan Closure Regressions ──
+    print("\n" + "=" * 60)
+    print("  P. Icon Activation & execute_plan Closure Regressions")
+    print("=" * 60)
+
+    # P.1 Full preview -> _execute_plan_dict() closure (isolated ASSETS_DIR)
+    _p_single_ws = _tmp_n_dir / "p_single_ws"
+    _p_single_ws.mkdir(parents=True, exist_ok=True)
+    _p_kernel = Kernel(workspace_root=str(_p_single_ws))
+    _p_prev = _p_kernel.execute(KernelMode.DEVELOP, "给 CAADateStamp 生成一个高清图标", preview=True)
+    check("P.1a preview pending_execution", _p_prev.get("status") == "pending_execution")
+    _p_plan = _p_prev.get("data", {}).get("execute_plan", {})
+    check("P.1b preview action == generate_icon", _p_plan.get("action") == "generate_icon")
+    check("P.1c tool_name extracted as CAADateStamp",
+          _p_plan.get("parameters", {}).get("tool_name") == "CAADateStamp",
+          str(_p_plan.get("parameters")))
+
+    _saved_assets_dir = _studio_mod.ASSETS_DIR
+    _studio_mod.ASSETS_DIR = _tmp_n_dir / "p_assets"
+    _studio_mod.ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        _p_exec = _p_kernel._execute_plan_dict(_p_plan)
+    finally:
+        _studio_mod.ASSETS_DIR = _saved_assets_dir
+    check("P.1d execute_plan generate_icon succeeds", _p_exec.get("status") == "ok", str(_p_exec.get("message")))
+    check("P.1e output written to isolated ASSETS_DIR",
+          (_tmp_n_dir / "p_assets" / "I_CADECAADateStamp.bmp").exists())
+
+    # P.2 Security guards on execute_plan generate_icon
+    import copy as _p_copy
+    from kernel import compute_plan_digest as _p_digest
+
+    _p_tampered = _p_copy.deepcopy(_p_plan)
+    _p_tampered["parameters"]["tool_name"] = "TamperedTool"
+    _p_t_res = _p_kernel._execute_plan_dict(_p_tampered)
+    check("P.2a tampered digest rejected", _p_t_res.get("status") == "error" and "digest" in _p_t_res.get("message", "").lower())
+
+    _p_extra = _p_copy.deepcopy(_p_plan)
+    _p_extra["parameters"]["evil_flag"] = True
+    _p_extra["plan_digest"] = _p_digest(_p_extra)
+    _p_e_res = _p_kernel._execute_plan_dict(_p_extra)
+    check("P.2b extra unknown param rejected", _p_e_res.get("status") == "error")
+
+    _p_trav_name = _p_copy.deepcopy(_p_plan)
+    _p_trav_name["parameters"]["tool_name"] = "../evil"
+    _p_trav_name["plan_digest"] = _p_digest(_p_trav_name)
+    check("P.2c tool_name traversal rejected", _p_kernel._execute_plan_dict(_p_trav_name).get("status") == "error")
+
+    _p_trav_fw = _p_copy.deepcopy(_p_plan)
+    _p_trav_fw["parameters"]["framework"] = "../Outside.edu"
+    _p_trav_fw["plan_digest"] = _p_digest(_p_trav_fw)
+    check("P.2d framework traversal rejected", _p_kernel._execute_plan_dict(_p_trav_fw).get("status") == "error")
+
+    _p_bad_img = _p_copy.deepcopy(_p_plan)
+    _p_bad_img["parameters"]["input_image"] = "../secret.png"
+    _p_bad_img["plan_digest"] = _p_digest(_p_bad_img)
+    check("P.2e relative input_image traversal rejected", _p_kernel._execute_plan_dict(_p_bad_img).get("status") == "error")
+
+    _p_bad_ext = _p_copy.deepcopy(_p_plan)
+    _p_bad_ext["parameters"]["input_image"] = "malware.exe"
+    _p_bad_ext["plan_digest"] = _p_digest(_p_bad_ext)
+    check("P.2f disallowed input_image extension rejected", _p_kernel._execute_plan_dict(_p_bad_ext).get("status") == "error")
+
+    # P.3 Multi-framework workspace selection & ambiguity guard
+    _p_multi_ws = _tmp_n_dir / "p_multi_ws"
+    (_p_multi_ws / "Alpha.edu").mkdir(parents=True, exist_ok=True)
+    (_p_multi_ws / "Beta.edu").mkdir(parents=True, exist_ok=True)
+    _p_mk = Kernel(workspace_root=str(_p_multi_ws))
+
+    _p_beta_prev = _p_mk.execute(KernelMode.DEVELOP, "为 Beta.edu 生成 MyCmd 图标", preview=True)
+    _p_beta_plan = _p_beta_prev.get("data", {}).get("execute_plan", {})
+    check("P.3a explicit Beta.edu selected",
+          str(_p_beta_plan.get("parameters", {}).get("framework", "")).endswith("Beta.edu"),
+          str(_p_beta_plan.get("parameters")))
+    check("P.3b tool_name extracted as MyCmd with Beta.edu",
+          _p_beta_plan.get("parameters", {}).get("tool_name") == "MyCmd",
+          str(_p_beta_plan.get("parameters")))
+
+    _p_amb_prev = _p_mk.execute(KernelMode.DEVELOP, "为 MyCmd 生成图标", preview=True)
+    _p_amb_plan = _p_amb_prev.get("data", {}).get("execute_plan", {})
+    check("P.3c multi-edu without explicit fw does not blind-pick",
+          _p_amb_plan.get("parameters", {}).get("framework") is None
+          and _p_amb_plan.get("preflight", {}).get("ambiguous_framework") is True,
+          str(_p_amb_plan))
+
+    # P.4 Diverse CN/EN activation utterances & external image extraction
+    _p_cases = [
+        ("帮我给 MyCmd 换个 logo", "MyCmd", None),
+        ("generate icon for MyCmd", "MyCmd", None),
+        ("create an icon for FooTool", "FooTool", None),
+        ("remaster logo.png for MyCmd", "MyCmd", "logo.png"),
+        ("replace icon for FooTool", "FooTool", None),
+        ("优化 FooBar 图标", "FooBar", None),
+        ("重绘 FooBar 图标", "FooBar", None),
+        ("deploy icon for MyCmd to Alpha.edu", "MyCmd", None),
+        ("CAADateStamp 高清图标", "CAADateStamp", None),
+    ]
+    for _req, _exp_tool, _exp_img in _p_cases:
+        _r = _p_mk.execute(KernelMode.DEVELOP, _req, preview=True)
+        _pl = _r.get("data", {}).get("execute_plan", {})
+        _pr = _pl.get("parameters", {})
+        check(f"P.4 route '{_req}' -> {_exp_tool}",
+              _r.get("status") == "pending_execution"
+              and _pl.get("action") == "generate_icon"
+              and _pr.get("tool_name") == _exp_tool
+              and _pr.get("input_image") == _exp_img,
+              f"status={_r.get('status')}, params={_pr}, msg={_r.get('message')}")
+
+    # P.5 Composite command request must NOT be hijacked by icon route
+    _p_comp = _p_mk._parse_icon_request("创建一个带图标的命令 Foo")
+    check("P.5a composite CN command request not hijacked", _p_comp is None, str(_p_comp))
+    _p_comp_en = _p_mk._parse_icon_request("create a command Foo with icon")
+    check("P.5b composite EN command request not hijacked", _p_comp_en is None, str(_p_comp_en))
+
+    # P.6 RequirementsClarifier fixes
+    _p_rc1 = RequirementsClarifier().analyze("replace icon for FooTool")
+    check("P.6a 'replace icon for FooTool' -> domain=icon", _p_rc1.domain == "icon", _p_rc1.domain)
+    check("P.6b 'replace icon for FooTool' not needs_clarification", _p_rc1.status != "needs_clarification", _p_rc1.status)
+
+    _p_rc2 = RequirementsClarifier().analyze("create an icon for FooTool")
+    check("P.6c 'create an icon for FooTool' -> goal=icon", _p_rc2.goal == "icon", _p_rc2.goal)
+    check("P.6d 'create an icon for FooTool' -> GenerateIcon",
+          getattr(_p_rc2.typed_requirement, "recommended_intent_type", None) == "GenerateIcon")
+
+    _p_rc3 = RequirementsClarifier().analyze("更新 Alpha.edu 的图标")
+    check("P.6e '更新 Alpha.edu 的图标' -> domain=icon", _p_rc3.domain == "icon", _p_rc3.domain)
+    check("P.6f '更新 Alpha.edu 的图标' skips UIGeneratorClarifier",
+          _p_rc3.status != "needs_clarification", str(_p_rc3.unresolved))
+
+    _p_rc4 = RequirementsClarifier().analyze("replace part component")
+    check("P.6g 'replace part component' does not misroute to icon", _p_rc4.domain != "icon", _p_rc4.domain)
+
+    # P.7 Generic 'logo' no longer maps to stamp_clock
+    _p_meta, _ = _studio_mod.UniversalIconStudio.resolve_metaphor_from_name("MyAppLogo")
+    check("P.7 generic logo metaphor != stamp_clock", _p_meta == "cube_solid", _p_meta)
+
+    # P.8 Dead import removed from kernel.py
+    _p_kernel_src = (Path(__file__).resolve().parent.parent / "skills" / "kernel.py").read_text(encoding="utf-8")
+    check("P.8 unused UniversalIconStudio import removed from kernel.py",
+          "UniversalIconStudio" not in _p_kernel_src)
+
 finally:
     shutil.rmtree(_tmp_n_dir, ignore_errors=True)
 
