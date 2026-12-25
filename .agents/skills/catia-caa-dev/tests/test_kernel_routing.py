@@ -828,6 +828,19 @@ with tempfile.TemporaryDirectory() as tmp_parent:
        and captured_cmd_calls[2].get("dialog_name") is None,
        f"calls={captured_cmd_calls}")
 
+    # 25. CORTEX: cost-normalized expected-information-gain ranking responds to dic_known
+    ranked_default = Kernel._rank_diagnostic_probes(
+        ["not_public_api", "caadoc", "public_header", "shipped_dic"]
+    )
+    ranked_known = Kernel._rank_diagnostic_probes(
+        ["not_public_api", "caadoc", "public_header", "shipped_dic"],
+        dic_known=True,
+    )
+    ck("Fix-25 CORTEX: _rank_diagnostic_probes promotes public_header when dic is already known",
+       ranked_default == ["shipped_dic", "public_header", "caadoc", "not_public_api"]
+       and ranked_known == ["public_header", "shipped_dic", "caadoc", "not_public_api"],
+       f"default={ranked_default}, known={ranked_known}")
+
 print(f"\n{'='*60}")
 print(f"  Total: {passed}/{total} passed")
 print(f"{'='*60}")

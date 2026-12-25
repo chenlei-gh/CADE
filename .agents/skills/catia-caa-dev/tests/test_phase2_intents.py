@@ -89,6 +89,10 @@ try:
         created = result.get("changeset", {}).get("created", {})
         nls = "\n".join(value for path, value in created.items() if path.endswith("TestFramework.CATNls"))
         check("generated command uses public tooltip", "Calculate Volume" in nls, nls[:80])
+        check("simple command omits dialog files", not any(path.endswith(("Dlg.h", "Dlg.cpp")) for path in created))
+        cmd_cpp = "\n".join(value for path, value in created.items() if path.endswith("CalculateVolume.cpp"))
+        check("simple command uses dialogless template", "CATDialogState.h" in cmd_cpp and "CATPanelState" not in cmd_cpp)
+        check("simple command omits dialog NLS keys", "CalculateVolumeDlg.Title" not in nls)
 
     run_case("simple executable command", test_simple_command)
 

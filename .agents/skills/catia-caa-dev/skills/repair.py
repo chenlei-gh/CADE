@@ -125,6 +125,9 @@ class RepairLoop:
         # order. Populated on the fly — only real ids from successful applies
         # are recorded, so an unattempted or rejected fix contributes none.
         self._backup_ids: List[str] = []
+        # Trajectory dedup (failed-patch signatures already tried in this run)
+        # so the retry loop never repeats an identical ineffective mutation.
+        self._tried_signatures: set = set()
 
     def run(self) -> RepairResult:
         """
@@ -221,46 +224,67 @@ class RepairLoop:
         # and returns the id, which is what rollback_operation() consumes.
 
         # ── Retry loop ──
+        previous_diagnostics = list(all_diagnostics)
+        stop_reason = None
         for attempt in range(1, self.MAX_RETRIES + 1):
             self._attempts = attempt
 
-            # Apply auto-fixes via ChangeSet (P0-006 fix)
+            # Apply auto-fixes via ChangeSet (P0-006 fix), skipping any
+            # exact fix signature already attempted in a previous iteration.
             fixed_count = 0
+            skipped_repeat = 0
             for d in auto_fixable:
-                if d.get("fix_plan"):
-                    try:
-                        cs = self._build_fix_changeset(d["fix_plan"])
-                        if not cs.is_empty:
-                            apply_result = cs.apply(workspace_root=self.workspace_root)
-                            if apply_result.get("status") == "applied":
-                                fixed_count += 1
-                                rollback_id = apply_result.get("rollback_id")
-                                if rollback_id:
-                                    self._backup_ids.append(rollback_id)
-                            else:
-                                self._details.append({
-                                    "attempt": attempt,
-                                    "fix_plan_failed": d["fix_plan"],
-                                    "apply_result": apply_result,
-                                })
-                    except Exception as e:
-                        self._details.append({
-                            "attempt": attempt,
-                            "fix_plan_error": str(e),
-                        })
+                plan = d.get("fix_plan")
+                if not plan:
+                    continue
+                sig = self._fix_plan_signature(plan)
+                if sig in self._tried_signatures:
+                    skipped_repeat += 1
+                    continue
+                self._tried_signatures.add(sig)
+                try:
+                    cs = self._build_fix_changeset(plan)
+                    if not cs.is_empty:
+                        apply_result = cs.apply(workspace_root=self.workspace_root)
+                        if apply_result.get("status") == "applied":
+                            fixed_count += 1
+                            rollback_id = apply_result.get("rollback_id")
+                            if rollback_id:
+                                self._backup_ids.append(rollback_id)
+                        else:
+                            self._details.append({
+                                "attempt": attempt,
+                                "fix_plan_failed": plan,
+                                "apply_result": apply_result,
+                            })
+                except Exception as e:
+                    self._details.append({
+                        "attempt": attempt,
+                        "fix_plan_error": str(e),
+                    })
 
             self._fixes_applied += fixed_count
-            self._details.append({
+            attempt_detail = {
                 "attempt": attempt,
                 "issues_found": total_issues,
                 "auto_fixable": len(auto_fixable),
                 "fixed": fixed_count,
-            })
+            }
+            if skipped_repeat:
+                attempt_detail["skipped_repeated_fixes"] = skipped_repeat
+            self._details.append(attempt_detail)
 
             # Verify: re-run build if requested
             if self._with_build:
                 verify = self._diagnose_build()
                 remaining = verify.get("diagnostics", [])
+                flip = self._compute_flip_set(previous_diagnostics, remaining)
+                attempt_detail["flip_set"] = {
+                    "fixed_count": len(flip["fixed"]),
+                    "introduced_count": len(flip["introduced"]),
+                    "unchanged_count": len(flip["unchanged"]),
+                    "regressed": flip["regressed"],
+                }
                 if len(remaining) == 0:
                     self._state = RepairState.FIXED
                     return RepairResult(
@@ -271,6 +295,48 @@ class RepairLoop:
                         details=self._details,
                         backup_ids=list(self._backup_ids),
                     )
+                if flip["regressed"]:
+                    # CAG-Nest Flip-Set gate: stop loops that introduce new
+                    # errors instead of shrinking the frontier (note: unmasking
+                    # a downstream C++ error behind a fixed header error can
+                    # also surface here, so report exact new error details).
+                    self._state = RepairState.ESCALATED
+                    restore_hint = (
+                        "Rollback points (undo in reverse order): "
+                        + ", ".join(self._backup_ids)
+                        if self._backup_ids
+                        else "No changes were applied; nothing to roll back."
+                    )
+                    new_preview = "; ".join(
+                        f"{d.get('code', '')} {d.get('file', '')}: {d.get('message', '')}".strip()
+                        for d in flip["introduced"][:3]
+                    )
+                    return RepairResult(
+                        state=RepairState.ESCALATED,
+                        attempts=attempt,
+                        fixes_applied=self._fixes_applied,
+                        message=(
+                            f"Repair introduced {len(flip['introduced'])} new error(s) "
+                            f"(fixed {len(flip['fixed'])}); stopping to prevent regression. "
+                            f"New: {new_preview}. {restore_hint}"
+                        ),
+                        details=self._details,
+                        diagnostics=remaining,
+                        backup_ids=list(self._backup_ids),
+                    )
+                previous_diagnostics = remaining
+                # Refresh auto-fixable candidates from the latest build output
+                # instead of re-running mkmk against stale already-tried plans.
+                next_auto_fixable = [
+                    d for d in remaining
+                    if d.get("auto_fixable")
+                    and d.get("fix_plan")
+                    and self._fix_plan_signature(d["fix_plan"]) not in self._tried_signatures
+                ]
+                if not next_auto_fixable:
+                    stop_reason = "no_new_plans"
+                    break
+                auto_fixable = next_auto_fixable
             elif fixed_count == len(auto_fixable):
                 self._state = RepairState.FIXED
                 return RepairResult(
@@ -284,8 +350,11 @@ class RepairLoop:
                     details=self._details,
                     backup_ids=list(self._backup_ids),
                 )
+            elif fixed_count == 0 and skipped_repeat == len(auto_fixable):
+                stop_reason = "repeated_plans"
+                break
 
-        # Max retries exceeded
+        # Stopped early (no untried auto-fixable plans) or max retries exceeded
         self._state = RepairState.ESCALATED
         # Only advertise a restore path when there is actually something to
         # restore: pointing at an id that was never minted sends the user to a
@@ -297,16 +366,24 @@ class RepairLoop:
             )
         else:
             restore_hint = "No changes were applied; nothing to roll back."
+        if stop_reason in ("no_new_plans", "repeated_plans"):
+            prefix = (
+                f"Stopped after {self._attempts} attempt(s): "
+                "no untried auto-fixable plans remain."
+            )
+        else:
+            prefix = f"Max retries ({self.MAX_RETRIES}) exceeded."
         return RepairResult(
             state=RepairState.ESCALATED,
-            attempts=self.MAX_RETRIES,
+            attempts=self._attempts,
             fixes_applied=self._fixes_applied,
             message=(
-                f"Max retries ({self.MAX_RETRIES}) exceeded. "
+                f"{prefix} "
                 f"{self._fixes_applied} fix(es) applied. "
                 f"Manual review needed. {restore_hint}"
             ),
             details=self._details,
+            diagnostics=previous_diagnostics if stop_reason else [],
             backup_ids=list(self._backup_ids),
         )
 
@@ -541,3 +618,47 @@ class RepairLoop:
                 cs.add_delete(file_path)
 
         return cs
+
+    # ─── Flip-Set Gating & Trajectory Dedup ───────────────────────
+
+    @staticmethod
+    def _diagnostic_signature(diag: dict) -> tuple:
+        """Stable identity key for comparing diagnostics across repair rounds."""
+        return (
+            str(diag.get("category", "")),
+            str(diag.get("code", "")),
+            str(diag.get("file", "")).replace("\\", "/").lower(),
+            str(diag.get("message", "")).strip(),
+        )
+
+    @staticmethod
+    def _fix_plan_signature(plan: dict) -> tuple:
+        """Stable identity key for deduplicating repeated fix mutations."""
+        return (
+            str(plan.get("action", "")),
+            str(plan.get("file", "")).replace("\\", "/").lower(),
+            str(plan.get("after_line", "")),
+            str(plan.get("delete_target", "")),
+            str(plan.get("line", "")),
+        )
+
+    @classmethod
+    def _compute_flip_set(cls, before: List[dict], after: List[dict]) -> dict:
+        """Compute exact diagnostic flip set between two rounds (CAG-Nest).
+
+        Returns ``fixed``, ``introduced``, ``unchanged``, and ``regressed``
+        (True when new diagnostics appear that were not present before).
+        """
+        before_map = {cls._diagnostic_signature(d): d for d in before if isinstance(d, dict)}
+        after_map = {cls._diagnostic_signature(d): d for d in after if isinstance(d, dict)}
+        before_keys = set(before_map)
+        after_keys = set(after_map)
+        fixed = [before_map[k] for k in sorted(before_keys - after_keys)]
+        introduced = [after_map[k] for k in sorted(after_keys - before_keys)]
+        unchanged = [after_map[k] for k in sorted(before_keys & after_keys)]
+        return {
+            "fixed": fixed,
+            "introduced": introduced,
+            "unchanged": unchanged,
+            "regressed": bool(introduced),
+        }

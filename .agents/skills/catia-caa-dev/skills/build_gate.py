@@ -170,6 +170,120 @@ def _check_ctrl_registration(ws: Path) -> list:
     return findings
 
 
+def _check_cross_file_cycles(ws: Path) -> list:
+    """Warning-level cross-file consistency/closure check (Cohomology-style).
+
+    Checks discrete structural invariants across framework artifacts without
+    modifying files or blocking builds:
+      1. Cross-module private header leak: ``src/*.cpp`` includes ``"<Name>.h"``
+         when `<Name>.h` only exists in another module's ``LocalInterfaces/``
+         and is not exported in any framework's ``PublicInterfaces/``.
+      2. CommandHeader resource closure: ``*.CATRsc`` entries referencing
+         ``Icon.Normal = "<icon>"`` where no matching ``<icon>.bmp`` / ``.png``
+         exists under the framework's ``CNext/resources/graphic/icons/``.
+
+    Strictly emits ``severity="warning"`` and skips external/system artifacts
+    so false positives stay near zero.
+    """
+    root = _resolve_workspace_root(ws)
+    if not root.is_dir():
+        return []
+
+    findings = []
+    icon_re = re.compile(r'Icon\.Normal\s*=\s*"([^"]+)"')
+    inc_re = re.compile(r'^\s*#include\s+"([^"]+\.h)"', re.MULTILINE)
+
+    fws = [ws] if (ws.name.endswith(".edu") and ws.is_dir()) else (
+        [ws.parent] if (ws.name.endswith(".m") and ws.parent.name.endswith(".edu")) else
+        [d for d in sorted(root.iterdir()) if d.is_dir() and not d.name.startswith(".") and d.name.endswith(".edu")]
+    )
+
+    # Index all LocalInterfaces headers across workspace modules so we only flag
+    # genuine cross-module private header leaks (never missing B28 system headers).
+    local_header_owners: dict[str, set[Path]] = {}
+    for fw in fws:
+        for mod in fw.glob("*.m"):
+            if not mod.is_dir():
+                continue
+            li = mod / "LocalInterfaces"
+            if li.is_dir():
+                for h in li.glob("*.h"):
+                    local_header_owners.setdefault(h.name, set()).add(mod)
+
+    for fw in fws:
+        # 1. Cross-module private header leak check
+        for mod in sorted(fw.glob("*.m")):
+            if not mod.is_dir() or _in_dot_dir(mod, root):
+                continue
+            own_local = mod / "LocalInterfaces"
+            own_public = fw / "PublicInterfaces"
+            src_dir = mod / "src"
+            if not src_dir.is_dir():
+                continue
+            for cpp in sorted(src_dir.glob("*.cpp")):
+                try:
+                    text = cpp.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                for inc in sorted(set(inc_re.findall(text))):
+                    if (own_local / inc).is_file() or (own_public / inc).is_file():
+                        continue
+                    # Ignore if exported in any sibling framework's PublicInterfaces
+                    if any((other_fw / "PublicInterfaces" / inc).is_file() for other_fw in fws):
+                        continue
+                    owners = local_header_owners.get(inc)
+                    if owners and mod not in owners:
+                        owner_names = ", ".join(sorted(o.name for o in owners))
+                        findings.append({
+                            "module": mod.name,
+                            "rule": "cross_file_closure",
+                            "severity": "warning",
+                            "file": str(cpp),
+                            "message": (
+                                f"'{cpp.name}' includes '{inc}', which is private in "
+                                f"LocalInterfaces of {owner_names} (not in PublicInterfaces)"
+                            ),
+                            "suggestion": (
+                                f"move '{inc}' to PublicInterfaces or include a public header"
+                            ),
+                            "symbol": inc,
+                            "evidence": "cross_file_graph",
+                        })
+
+        # 2. CATRsc Icon.Normal closure check (only when icons dir exists in framework)
+        icons_dir = fw / "CNext" / "resources" / "graphic" / "icons"
+        msg_dir = fw / "CNext" / "resources" / "msgcatalog"
+        if icons_dir.is_dir() and msg_dir.is_dir():
+            present_icons = {
+                p.stem for p in icons_dir.rglob("*")
+                if p.is_file() and p.suffix.lower() in (".bmp", ".png")
+            }
+            for rsc in sorted(msg_dir.rglob("*.CATRsc")):
+                try:
+                    text = rsc.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                for icon_name in sorted(set(icon_re.findall(text))):
+                    if icon_name not in present_icons:
+                        findings.append({
+                            "module": fw.name,
+                            "rule": "cross_file_closure",
+                            "severity": "warning",
+                            "file": str(rsc),
+                            "message": (
+                                f"CATRsc references icon '{icon_name}', which has no matching "
+                                f".bmp/.png under {fw.name}/CNext/resources/graphic/icons"
+                            ),
+                            "suggestion": (
+                                f"add '{icon_name}.bmp' (or fix Icon.Normal) in CNext/resources/graphic/icons"
+                            ),
+                            "symbol": icon_name,
+                            "evidence": "cross_file_graph",
+                        })
+
+    return findings
+
+
 def run_gate(
     workspace,
     skip: bool = False,
@@ -255,6 +369,13 @@ def run_gate(
         except Exception as e:
             ctrl_error = str(e)
 
+        # Cross-file closure check (warning-only, fail-open).
+        closure_error = None
+        try:
+            findings.extend(_check_cross_file_cycles(ws))
+        except Exception as e:
+            closure_error = str(e)
+
         errors = sum(1 for f in findings if f["severity"] == "error")
         warnings = len(findings) - errors
         decision = "BLOCK" if errors else ("WARN" if warnings else "PASS")
@@ -280,6 +401,8 @@ def run_gate(
             res["telemetry_audit_warning"] = audit_warning
         if ctrl_error:
             res["ctrl_error"] = ctrl_error
+        if closure_error:
+            res["closure_error"] = closure_error
         return res
     except Exception as e:
         # Fail-open: the gate is advisory infrastructure; a gate bug must

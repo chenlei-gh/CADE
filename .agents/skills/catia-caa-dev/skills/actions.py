@@ -594,6 +594,7 @@ def create_command(
     category: str = None,
     visibility: str = Visibility.ALWAYS,
     load_name: Optional[str] = None,
+    with_dialog: Optional[bool] = None,
     cs: ChangeSet = None,
 ) -> Dict:
     """
@@ -630,20 +631,32 @@ def create_command(
     li = mod.path / "LocalInterfaces"
     # Directories are created inside ChangeSet.apply() — no premature writes (P0-004 fix)
 
-    target_dialog_name = dialog_name or (name.replace("Cmd", "Dlg") if "Cmd" in name else f"{name}Dlg")
+    use_dialog = with_dialog is not False
+    target_dialog_name = (
+        dialog_name or (name.replace("Cmd", "Dlg") if "Cmd" in name else f"{name}Dlg")
+        if use_dialog
+        else None
+    )
+    cmd_tpl_h = "CommandClass.h" if use_dialog else "CommandClassNoDlg.h"
+    cmd_tpl_cpp = "CommandClass.cpp" if use_dialog else "CommandClassNoDlg.cpp"
+    cmd_repl = (
+        _r(name, fw_name, module, CommandClassName=name, DialogClassName=target_dialog_name)
+        if use_dialog
+        else _r(name, fw_name, module, CommandClassName=name)
+    )
 
     # --- 1. Command.h (LocalInterfaces) ---
     cs.add_create_file(
         li / f"{name}.h",
-        ctx.tpl("command", "CommandClass.h"),
-        _r(name, fw_name, module, CommandClassName=name, DialogClassName=target_dialog_name),
+        ctx.tpl("command", cmd_tpl_h),
+        cmd_repl,
     )
 
     # --- 2. Command.cpp (src) ---
     cs.add_create_file(
         src / f"{name}.cpp",
-        ctx.tpl("command", "CommandClass.cpp"),
-        _r(name, fw_name, module, CommandClassName=name, DialogClassName=target_dialog_name),
+        ctx.tpl("command", cmd_tpl_cpp),
+        cmd_repl,
     )
 
     # --- 3. Addin.h (LocalInterfaces) — skip if exists (shared across commands) ---
@@ -760,6 +773,8 @@ def create_command(
         ic_xml = fw.path / "IdentityCard" / "IdentityCard.xml"
         ic_h = fw.path / "IdentityCard" / "IdentityCard.h"
         ui_prereqs = ["System", "ApplicationFrame", "DialogEngine", "Dialog"]
+        if not use_dialog:
+            ui_prereqs.append("VisualizationBase")
         if ic_xml.exists():
             ic_text = read_text_strict(ic_xml)
             missing = [p for p in ui_prereqs if not re.search(rf'<prerequisite\s+name="{p}"', ic_text)]
@@ -787,24 +802,25 @@ def create_command(
                 new_text = ic_text.rstrip() + nl + nl.join(injections) + nl
                 cs.add_modify(ic_h, new_text)
 
-    # --- 7. Dialog files (auto-provision paired dialog scaffold if not present) ---
-    paired_dlg = dialog_name or target_dialog_name
-    tpl_dlg = ctx.tpl("dialog")
-    dlg_h = tpl_dlg / "DialogClass.h"
-    dlg_cpp = tpl_dlg / "DialogClass.cpp"
-    if dlg_h.exists() and dlg_cpp.exists():
-        target_dlg_h = li / f"{paired_dlg}.h"
-        target_dlg_cpp = src / f"{paired_dlg}.cpp"
-        if not target_dlg_h.exists():
-            cs.add_create_file(
-                target_dlg_h, dlg_h,
-                _r(paired_dlg, fw_name, module, DialogClassName=paired_dlg),
-            )
-        if not target_dlg_cpp.exists():
-            cs.add_create_file(
-                target_dlg_cpp, dlg_cpp,
-                _r(paired_dlg, fw_name, module, DialogClassName=paired_dlg),
-            )
+    # --- 7. Dialog files (auto-provision paired dialog scaffold when dialog is enabled) ---
+    paired_dlg = (dialog_name or target_dialog_name) if use_dialog else None
+    if paired_dlg:
+        tpl_dlg = ctx.tpl("dialog")
+        dlg_h = tpl_dlg / "DialogClass.h"
+        dlg_cpp = tpl_dlg / "DialogClass.cpp"
+        if dlg_h.exists() and dlg_cpp.exists():
+            target_dlg_h = li / f"{paired_dlg}.h"
+            target_dlg_cpp = src / f"{paired_dlg}.cpp"
+            if not target_dlg_h.exists():
+                cs.add_create_file(
+                    target_dlg_h, dlg_h,
+                    _r(paired_dlg, fw_name, module, DialogClassName=paired_dlg),
+                )
+            if not target_dlg_cpp.exists():
+                cs.add_create_file(
+                    target_dlg_cpp, dlg_cpp,
+                    _r(paired_dlg, fw_name, module, DialogClassName=paired_dlg),
+                )
 
     # --- 8. NLS + CATRsc Resources — use templates for UI display ---
     if fw:

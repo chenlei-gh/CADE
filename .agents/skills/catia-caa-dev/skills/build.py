@@ -2090,6 +2090,7 @@ def build_workspace(
     # Blocks mkmk on error-level findings (fabricated headers/classes) — the
     # AI-fabrication rework loop. Read-only, fail-open (a gate malfunction
     # never blocks the build). Escape valve: --skip-gate.
+    gate_warnings = []
     try:
         from build_gate import run_gate
         gate = run_gate(
@@ -2107,6 +2108,10 @@ def build_workspace(
         )
         if gate.get("gate_error"):
             logger.write(f"Gate fail-open: {gate['gate_error']}")
+        if gate["decision"] == "WARN":
+            gate_warnings = [
+                f for f in gate.get("findings", []) if f.get("severity") == "warning"
+            ]
         if gate["decision"] == "BLOCK":
             # Include the verifier's concrete suggestion (e.g. the real header
             # to use) — without it the user knows WHAT is wrong but not the fix.
@@ -2295,6 +2300,8 @@ def build_workspace(
             build_result["tck_guidance"] = tck_guidance
         if audit_warning:
             build_result["telemetry_audit_warning"] = audit_warning
+        if gate_warnings:
+            build_result["gate_warnings"] = gate_warnings
 
         # Preserve prerequisite state in the final cache entry. The completed
         # build result is cached only after post-build verification has had a

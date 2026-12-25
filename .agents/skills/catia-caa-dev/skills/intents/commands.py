@@ -113,6 +113,7 @@ def create_executable_command(
         framework=framework,
         is_stateful=stateful or with_dialog,
         dialog_name=dialog_name if with_dialog else None,
+        with_dialog=with_dialog,
         icon=icon_style,
         tooltip=tooltip,
         category=category,

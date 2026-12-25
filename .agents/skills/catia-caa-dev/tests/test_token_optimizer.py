@@ -338,6 +338,39 @@ except ImportError as e:
 
 
 # ═══════════════════════════════════════════════════════════════
+# 10. CIB-JEPA observation pre-compression (lossless noise pruning)
+# ═══════════════════════════════════════════════════════════════
+print("\n" + "=" * 70)
+print("  10. compress_observation (CIB-JEPA lossless pruning)")
+print("=" * 70)
+
+from token_optimizer import compress_observation
+
+noisy_obs = {
+    "error": "C1083: Cannot open include file\n\n\n\n'Foo.h'",
+    "empty_str": "",
+    "none_val": None,
+    "empty_list": [],
+    "empty_dict": {},
+    "zero_count": 0,
+    "flag_false": False,
+    "errors": [
+        {"file": "A.cpp", "line": 10, "message": "boom", "extra": None},
+        {"file": "A.cpp", "line": 10, "message": "boom", "extra": None},
+        {"file": "B.cpp", "line": 20, "message": "zap"},
+    ],
+}
+comp = compress_observation(noisy_obs)
+check("drops empty_str/none_val/empty_list/empty_dict",
+      "empty_str" not in comp and "none_val" not in comp
+      and "empty_list" not in comp and "empty_dict" not in comp)
+check("preserves 0 and False", comp.get("zero_count") == 0 and comp.get("flag_false") is False)
+check("collapses blank line runs", "\n\n\n" not in comp["error"] and "'Foo.h'" in comp["error"])
+check("deduplicates exact repeated error dicts",
+      len(comp["errors"]) == 2 and comp["errors"][0] == {"file": "A.cpp", "line": 10, "message": "boom"})
+
+
+# ═══════════════════════════════════════════════════════════════
 # Summary
 # ═══════════════════════════════════════════════════════════════
 print("\n" + "=" * 70)

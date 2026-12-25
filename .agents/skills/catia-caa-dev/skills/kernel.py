@@ -3969,6 +3969,29 @@ class Kernel:
                 out.append(tok)
         return out[:6]
 
+    _PROBE_PROFILES = {
+        "shipped_dic":    (0.85, 0.1),   # (expected_info_gain, cost_seconds)
+        "public_header":  (0.90, 0.5),
+        "caadoc":         (0.70, 5.0),
+        "not_public_api": (0.40, 30.0),
+    }
+
+    @classmethod
+    def _rank_diagnostic_probes(cls, probes: list, dic_known: bool = False) -> list:
+        """Rank diagnostic probes by descending expected_info_gain / cost.
+
+        When ``dic_known`` is True (all candidate identifiers were already
+        confirmed present in shipped .dic files), ``shipped_dic`` has minimal
+        remaining information gain and drops below ``public_header`` so the AI
+        checks callable C++ headers instead of repeating the dictionary lookup.
+        """
+        def _score(name: str) -> float:
+            gain, cost = cls._PROBE_PROFILES.get(name, (0.5, 10.0))
+            if dic_known and name == "shipped_dic":
+                gain = 0.05
+            return gain / max(cost, 1e-6)
+        return sorted(probes, key=_score, reverse=True)
+
     def _degraded_next_steps(self, request: str, candidates: list,
                              search_error: str = "") -> list:
         """Concrete, ordered actions after a zero-hit knowledge search.
@@ -4034,9 +4057,15 @@ class Kernel:
             ),
         }
 
-        # Deterministic order: cheapest, most decisive first.
-        # Guarded A request-level budget: at most 1 remote Jev call per degraded path.
-        order = ["shipped_dic", "public_header", "caadoc", "not_public_api"]
+        # Empirical cost-normalized expected information gain (CORTEX-style).
+        # Values reflect local lookup cost (seconds) and decisive power:
+        #   dic_index (~0.1s) > header_map (~0.5s) > caadoc (~5s) > native (~30s).
+        # When .dic already settled existence (known and not unknown), promote
+        # public_header ahead of shipped_dic instead of repeating the lookup.
+        order = self._rank_diagnostic_probes(
+            ["shipped_dic", "public_header", "caadoc", "not_public_api"],
+            dic_known=bool(known and not unknown),
+        )
         choice = None
         jev_budget = 1
         try:

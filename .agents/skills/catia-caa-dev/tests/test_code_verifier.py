@@ -634,6 +634,58 @@ ck("broken .ctrl reader → recorded as ctrl_error, run still completes",
 for _w in (w_nc, w_ok, w_gap, w_nb, w_empty, w_bad):
     _shutil.rmtree(_w, ignore_errors=True)
 
+# ═══════════════════════════════════════════════════════════════
+# [19] Cross-file closure check (Cohomology-style, warning-only)
+# ═══════════════════════════════════════════════════════════════
+print("\n[19] Cross-file closure warnings")
+w_cl = Path(tempfile.mkdtemp(prefix="cade_closure_")).resolve()
+m_a = w_cl / "ClFw.edu" / "ModA.m"
+m_b = w_cl / "ClFw.edu" / "ModB.m"
+(m_a / "LocalInterfaces").mkdir(parents=True)
+(m_b / "src").mkdir(parents=True)
+(m_a / "LocalInterfaces" / "PrivateHelper.h").write_text("class PrivateHelper {};\n", encoding="utf-8")
+(m_b / "src" / "Leak.cpp").write_text('#include "PrivateHelper.h"\n', encoding="utf-8")
+icons_d = w_cl / "ClFw.edu" / "CNext" / "resources" / "graphic" / "icons" / "normal"
+msg_d = w_cl / "ClFw.edu" / "CNext" / "resources" / "msgcatalog"
+icons_d.mkdir(parents=True)
+msg_d.mkdir(parents=True)
+(icons_d / "I_Existing.bmp").write_bytes(b"BM")
+(msg_d / "ClFwHeader.CATRsc").write_text(
+    'ClFwHeader.Cmd1.Icon.Normal = "I_Existing";\n'
+    'ClFwHeader.Cmd2.Icon.Normal = "I_Missing";\n',
+    encoding="utf-8",
+)
+cl_findings = build_gate._check_cross_file_cycles(w_cl)
+ck("detects cross-module private header leak as warning",
+   any(f["severity"] == "warning" and f["symbol"] == "PrivateHelper.h" for f in cl_findings),
+   f"findings={cl_findings}")
+ck("detects missing CATRsc icon while ignoring existing icon",
+   any(f["severity"] == "warning" and f["symbol"] == "I_Missing" for f in cl_findings)
+   and not any(f["symbol"] == "I_Existing" for f in cl_findings),
+   f"findings={cl_findings}")
+_shutil.rmtree(w_cl, ignore_errors=True)
+
+# ═══════════════════════════════════════════════════════════════
+# [20] Synapse 1-hop change-impact test selection
+# ═══════════════════════════════════════════════════════════════
+print("\n[20] static_audit.find_impacted_tests")
+import importlib.util as _ilu
+_sa_path = SKILL.parent.parent.parent / "scripts" / "static_audit.py"
+_sa_spec = _ilu.spec_from_file_location("cade_static_audit", str(_sa_path))
+_sa_mod = _ilu.module_from_spec(_sa_spec)
+_sa_spec.loader.exec_module(_sa_mod)
+_imp = _sa_mod.find_impacted_tests([
+    ".agents/skills/catia-caa-dev/skills/token_optimizer.py",
+    ".agents/skills/catia-caa-dev/templates/command/CommandClassNoDlg.cpp",
+])
+ck("maps token_optimizer.py -> test_token_optimizer.py",
+   "tests/test_token_optimizer.py" in _imp["impacted_tests"],
+   f"impacted={_imp['impacted_tests']}")
+ck("includes contract audits for skills/templates edits",
+   "tests/test_cross_reference.py" in _imp["impacted_tests"]
+   and "tests/test_deep_audit.py" in _imp["impacted_tests"],
+   f"impacted={_imp['impacted_tests']}")
+
 print(f"\n{'='*60}")
 print(f"  Total: {passed}/{total} passed")
 print(f"{'='*60}")

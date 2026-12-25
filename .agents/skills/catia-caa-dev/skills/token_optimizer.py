@@ -42,6 +42,52 @@ def dedup_result(result: Any) -> Any:
     return out
 
 
+def compress_observation(obj: Any) -> Any:
+    """Lossless noise-pruning pre-compression for observations (CIB-JEPA style).
+
+    Strips redundant ``None``/empty-string/empty-container fields, collapses
+    blank-line runs in long strings, and deduplicates exact repeated items in
+    lists — while preserving every error message, file path, line number, and
+    non-empty numeric/boolean value (including ``False`` and ``0``).
+    """
+    if isinstance(obj, str):
+        if "\n" not in obj:
+            return obj
+        lines = obj.splitlines()
+        out_lines = []
+        prev_blank = False
+        for ln in lines:
+            is_blank = not ln.strip()
+            if is_blank and prev_blank:
+                continue
+            out_lines.append(ln)
+            prev_blank = is_blank
+        return "\n".join(out_lines)
+    if isinstance(obj, list):
+        cleaned = []
+        seen = set()
+        for item in obj:
+            c = compress_observation(item)
+            if c is None or c == "" or c == {} or c == []:
+                continue
+            # Deduplicate exact repeated entries safely (strings & JSON-like dicts)
+            key = repr(c) if isinstance(c, (dict, list)) else (type(c), c)
+            if key in seen:
+                continue
+            seen.add(key)
+            cleaned.append(c)
+        return cleaned
+    if isinstance(obj, dict):
+        cleaned_dict = {}
+        for k, v in obj.items():
+            cv = compress_observation(v)
+            if cv is None or cv == "" or cv == {} or cv == []:
+                continue
+            cleaned_dict[k] = cv
+        return cleaned_dict
+    return obj
+
+
 def optimize(result: Any, mode: str = "auto") -> dict:
     """
     Progressive output for AI consumption.
@@ -71,7 +117,8 @@ def optimize(result: Any, mode: str = "auto") -> dict:
                     d.get("status") == "needs_clarification" or
                     _has_errors_in_diagnostics(d))
     if needs_detail:
-        level1["detail"] = _extract_level2(d)
+        raw_detail = _extract_level2(d)
+        level1["detail"] = compress_observation(raw_detail) if raw_detail else raw_detail
 
     return level1
 

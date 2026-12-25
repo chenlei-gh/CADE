@@ -149,6 +149,7 @@ python test_deep_audit.py
 
 # 仓库根目录的静态漂移门禁（不启动 CATIA）
 python scripts/static_audit.py
+python scripts/static_audit.py --impact          # 按当前 git 改动筛出受影响的回归测试
 sh scripts/install-git-hooks.sh   # 每个 clone 装一次 pre-push
 ```
 
