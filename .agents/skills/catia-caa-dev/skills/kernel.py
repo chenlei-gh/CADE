@@ -2731,12 +2731,53 @@ class Kernel:
             "extension_point": step_params.get("extension_point") or params.get("extension_point"),
         }
 
+    # Explicit canonical IntentType -> develop handler dispatch table.
+    # Avoids substring checks (e.g. "Command" in "RenameCommand").
+    _MFF_INTENT_TYPES = frozenset({
+        "DevelopFormFeature",
+        "DevelopToolObject",
+        "DevelopCustomTool",
+    })
+
+    _DEV_INTENT_DISPATCH = {
+        "CreateCommand": "command",
+        "CreateCommandWithDialog": "command_with_dialog",
+        "DevelopFormFeature": "mff_form_feature",
+        "DevelopToolObject": "mff_tool_object",
+        "DevelopCustomTool": "mff_custom_tool",
+        "CreateFeature": "feature",
+        "CreateFeatureWithFactory": "feature",
+        "CreateExtension": "extension",
+        "CreateFramework": "framework",
+        "CreateModule": "module",
+        "CreateWorkbench": "workbench",
+        "CreateWorkshop": "workshop",
+        "CreateInterface": "interface",
+        "CreateDialog": "dialog",
+        "CreateComponent": "component",
+    }
+
+    @staticmethod
+    def _merge_intent_params(plan: dict, intent_data: dict) -> dict:
+        """Merge canonical intent params with plan step[0] overrides."""
+        merged = dict(intent_data.get("params") or {})
+        steps = (plan.get("plan") or {}).get("steps") or []
+        step_params = steps[0].get("params") if steps and isinstance(steps[0], dict) else None
+        if isinstance(step_params, dict):
+            for k, v in step_params.items():
+                if v is not None and v != "":
+                    merged[k] = v
+                elif k not in merged:
+                    merged[k] = v
+        return merged
+
     def _execute_develop_plan(
         self, plan: dict, preview: bool = False, extras: Optional[dict] = None
     ) -> dict:
         """Execute a development plan via existing actions"""
         intent_data = plan.get("intent", {})
         intent_type = intent_data.get("type", "")
+        handler_key = self._DEV_INTENT_DISPATCH.get(intent_type)
         name = intent_data.get("name", "")
         module = intent_data.get("module", "MyModule.m")
         framework = intent_data.get("framework", "MyFramework")
@@ -2757,32 +2798,35 @@ class Kernel:
 
             ctx = self.action_context
 
-            if "Command" in intent_type:
+            if handler_key in ("command", "command_with_dialog"):
                 # CreateCommandWithDialog must actually generate the dialog
                 # (files + BuildGraph wiring); otherwise the button opens nothing.
+                merged_params = self._merge_intent_params(plan, intent_data)
+                raw_dialog_name = merged_params.get("dialog_name")
+                dialog_name = (
+                    raw_dialog_name.strip()
+                    if handler_key == "command_with_dialog" and isinstance(raw_dialog_name, str) and raw_dialog_name.strip()
+                    else None
+                )
                 result = create_executable_command(
                     ctx, name=name, module=module, framework=framework,
-                    with_dialog="Dialog" in intent_type,
+                    with_dialog=(handler_key == "command_with_dialog"),
+                    dialog_name=dialog_name,
                 )
-            elif intent_type in ("DevelopFormFeature", "DevelopToolObject", "DevelopCustomTool"):
+            elif handler_key in ("mff_form_feature", "mff_tool_object", "mff_custom_tool"):
                 import tempfile
                 from changeset import ChangeSet
                 from actions import finalize_authorization_object
 
-                step_params = {}
-                steps = plan.get("plan", {}).get("steps", [])
-                if steps and isinstance(steps[0], dict):
-                    step_params = steps[0].get("params", {}) or {}
-                intent_params = intent_data.get("params", {}) or {}
-
-                boolean_type = step_params.get("boolean_type") or intent_params.get("boolean_type") or "CATBoolUnion"
-                tool_type = step_params.get("tool_type") or intent_params.get("tool_type") or "set"
-                mount_mode = step_params.get("mount_mode") or intent_params.get("mount_mode") or ""
-                include_probe = bool(step_params.get("include_probe", intent_params.get("include_probe", False)))
+                merged_params = self._merge_intent_params(plan, intent_data)
+                boolean_type = merged_params.get("boolean_type") or "CATBoolUnion"
+                tool_type = merged_params.get("tool_type") or "set"
+                mount_mode = merged_params.get("mount_mode") or ""
+                include_probe = bool(merged_params.get("include_probe", False))
 
                 with tempfile.TemporaryDirectory() as tmpdir:
                     tmp_root = Path(tmpdir)
-                    if intent_type == "DevelopFormFeature":
+                    if handler_key == "mff_form_feature":
                         from form_feature_developer import generate_form_feature
                         gen_res = generate_form_feature(
                             workspace_dir=tmp_root,
@@ -2793,7 +2837,7 @@ class Kernel:
                             dry_run=False,
                             include_probe=include_probe,
                         )
-                    elif intent_type == "DevelopToolObject":
+                    elif handler_key == "mff_tool_object":
                         from tool_object_developer import generate_tool_object
                         gen_res = generate_tool_object(
                             workspace_dir=tmp_root,
@@ -2854,9 +2898,9 @@ class Kernel:
                 ):
                     if flag in gen_res:
                         result[flag] = gen_res[flag]
-            elif "Feature" in intent_type:
+            elif handler_key == "feature":
                 result = create_feature(ctx, name=name, module=module, framework=framework)
-            elif "Extension" in intent_type:
+            elif handler_key == "extension":
                 result = create_extension(
                     ctx,
                     name=name,
@@ -2868,19 +2912,19 @@ class Kernel:
                     target_late_type_state=generation.get("late_type_state"),
                     target_late_type_candidates=generation.get("late_type_candidates"),
                 )
-            elif intent_type == "CreateFramework":
+            elif handler_key == "framework":
                 result = create_framework(ctx, name=name)
-            elif intent_type == "CreateModule":
+            elif handler_key == "module":
                 result = create_module(ctx, framework_name=framework, module_name=name)
-            elif intent_type == "CreateWorkbench":
+            elif handler_key == "workbench":
                 result = create_workbench(ctx, name=name, framework=framework)
-            elif intent_type == "CreateWorkshop":
+            elif handler_key == "workshop":
                 result = create_workshop(ctx, name=name, framework=framework, module=module)
-            elif intent_type == "CreateInterface":
+            elif handler_key == "interface":
                 result = create_interface(ctx, name=name, module=module, framework=framework)
-            elif intent_type == "CreateDialog":
+            elif handler_key == "dialog":
                 result = create_dialog(ctx, name=name, module=module, framework=framework)
-            elif intent_type == "CreateComponent":
+            elif handler_key == "component":
                 result = create_component(ctx, name=name, module=module, framework=framework)
             else:
                 return {"status": "error", "message": f"Unsupported or unavailable intent: {intent_type}"}
@@ -2893,7 +2937,7 @@ class Kernel:
 
             # P3a: Enrich ChangeSet with cross-domain extras (pure in-memory, before apply/preview)
             if (
-                intent_type not in ("DevelopFormFeature", "DevelopToolObject", "DevelopCustomTool")
+                intent_type not in self._MFF_INTENT_TYPES
                 and result.get("status") == "pending"
                 and result.get("changeset")
                 and extras
@@ -3991,14 +4035,19 @@ class Kernel:
         }
 
         # Deterministic order: cheapest, most decisive first.
+        # Guarded A request-level budget: at most 1 remote Jev call per degraded path.
         order = ["shipped_dic", "public_header", "caadoc", "not_public_api"]
         choice = None
+        jev_budget = 1
         try:
             import jev_judge
+            calls_before = jev_judge.STATS.get("calls", 0)
             choice = jev_judge.first_action(
                 request, candidates, order,
                 catalog_healthy=not search_error,
             )
+            if jev_judge.STATS.get("calls", 0) > calls_before:
+                jev_budget = max(0, jev_budget - 1)
         except Exception:
             choice = None
         if choice and choice.get("choice") in order:
@@ -4023,15 +4072,23 @@ class Kernel:
                 + " (existence only — a .dic hit does NOT imply a public C++ header)"
             ))
         if unknown:
-            unverified = None
+            weak = []
+            ambiguous = list(unknown)
             try:
                 import jev_judge
-                unverified = jev_judge.identifier_plausibility(
-                    unknown, request)
+                hints = jev_judge.local_identifier_hints(unknown)
+                weak = [n for n in unknown if hints.get(n) is False]
+                ambiguous = [n for n in unknown if hints.get(n) is not False]
+                if ambiguous and jev_budget > 0:
+                    unverified = jev_judge.identifier_plausibility(
+                        ambiguous, request)
+                    probs = (unverified or {}).get("probabilities") or {}
+                    weak.extend(
+                        n for n in ambiguous
+                        if probs.get(n, 1.0) < 0.35 and n not in weak
+                    )
             except Exception:
-                unverified = None
-            probs = (unverified or {}).get("probabilities") or {}
-            weak = [n for n in unknown if probs.get(n, 1.0) < 0.35]
+                pass
             if weak:
                 steps.append(
                     "\"" + "\", \"".join(weak) + "\" does not read like a CAA "

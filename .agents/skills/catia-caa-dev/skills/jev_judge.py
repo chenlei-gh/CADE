@@ -286,6 +286,34 @@ def is_knowledge_question(request: str, timeout: float = DEFAULT_TIMEOUT) -> Opt
     }
 
 
+def local_identifier_hints(names: List[str]) -> Dict[str, Optional[bool]]:
+    """Cheap deterministic shape pre-screen for candidate CAA type identifiers.
+
+    Returns a mapping ``name -> False`` when a token obviously cannot be a
+    C++/IDL CAA type name (non-ASCII, whitespace, path/extension punctuation,
+    digits-only, or pure lowercase prose word), or ``None`` when ambiguous.
+    Never returns ``True`` — shape alone cannot prove a type exists.
+    """
+    hints: Dict[str, Optional[bool]] = {}
+    for raw in names:
+        n = (raw or "").strip()
+        if not n or n in hints:
+            continue
+        if any(ord(ch) > 127 or ch.isspace() for ch in n):
+            hints[n] = False
+        elif any(ch in n for ch in ("/", "\\", ".", ":", "-", "?", "!", ",")):
+            hints[n] = False
+        elif not all(ch.isalnum() or ch == "_" for ch in n):
+            hints[n] = False
+        elif n[0].isdigit():
+            hints[n] = False
+        elif n.islower() and "_" not in n:
+            hints[n] = False
+        else:
+            hints[n] = None
+    return hints
+
+
 def identifier_plausibility(names: List[str], request: str = "",
                             timeout: float = DEFAULT_TIMEOUT) -> Optional[dict]:
     """Probability that each token reads like a declared CAA type name.
@@ -300,8 +328,24 @@ def identifier_plausibility(names: List[str], request: str = "",
     if not seen or not enabled():
         return None
 
-    questions = {}
+    hints = local_identifier_hints(seen)
+    probs: Dict[str, Optional[float]] = {}
+    ambiguous: List[str] = []
     for n in seen[:6]:
+        if hints.get(n) is False:
+            probs[n] = 0.05
+        else:
+            ambiguous.append(n)
+
+    if not ambiguous:
+        return {
+            "model": "local-precheck",
+            "probabilities": probs,
+            "role": "wording-only",
+        }
+
+    questions = {}
+    for n in ambiguous:
         questions[n] = {
             "type": "noul",
             "instructions": (
@@ -316,22 +360,21 @@ def identifier_plausibility(names: List[str], request: str = "",
         }
 
     resp = evaluate(
-        {"agent_request": (request or "")[:800], "names": seen},
+        {"agent_request": (request or "")[:800], "names": ambiguous},
         questions,
         timeout=timeout,
     )
-    if not resp:
-        return None
-
-    probs: Dict[str, Optional[float]] = {}
-    for n in questions:
-        answer = resp["answers"].get(n)
-        if isinstance(answer, dict):
-            probs[n] = answer.get("noul")
+    model_name = "local-precheck"
+    if resp:
+        model_name = resp.get("model", "")
+        for n in questions:
+            answer = resp["answers"].get(n)
+            if isinstance(answer, dict):
+                probs[n] = answer.get("noul")
     if not probs:
         return None
     return {
-        "model": resp.get("model", ""),
+        "model": model_name,
         "probabilities": probs,
         "role": "wording-only",
     }

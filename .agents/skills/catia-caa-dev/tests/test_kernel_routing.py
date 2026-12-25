@@ -694,6 +694,140 @@ with tempfile.TemporaryDirectory() as tmp_parent:
        jev_res is True and jev_calls == 0,
        f"jev_res={jev_res}, jev_calls={jev_calls}")
 
+    # 20. Guarded A (P1): ChainExplorer only invokes Jev on surviving top-k candidates
+    from chain_explorer import ChainExplorer, ChainStep
+    with tempfile.TemporaryDirectory() as ce_tmp:
+        ce_root = Path(ce_tmp)
+        caadoc_root = ce_root / "CAADoc"
+        uc_list = []
+        for idx in range(4):
+            rel = f"TestFw.edu/UC{idx}.m/src/UC{idx}.cpp"
+            full = caadoc_root / rel
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_text("// stub", encoding="utf-8")
+            uc_list.append({
+                "name": f"UC{idx}",
+                "file": rel,
+                "interfaces": ["CATIPart", "CATIProduct"],
+            })
+
+        class _FakeRetrieval:
+            usecase_index = {"meta": {"caadoc_root": str(caadoc_root)}}
+            header_map = None
+            method_index = None
+            def search_usecases(self, term, limit=10):
+                return list(uc_list)
+
+        ce = ChainExplorer(skill_root=ce_root, retrieval=_FakeRetrieval())
+        ce._caadoc_root = caadoc_root
+        fake_step = ChainStep(
+            line=1, kind="method_call", caller_var="spPart", caller_type="CATIPart",
+            target_name="GetRoot", result_var="spRoot", result_type="CATIProduct",
+        )
+        # First 3 candidates are disconnected fragments (do not hit connected early break),
+        # so all 4 candidates are extracted before deterministic sort + [:max_candidates].
+        conn_seq = iter(["disconnected", "disconnected", "disconnected", "connected"])
+        with patch.object(ce, "_index_fingerprint", return_value=("deadbeef", "v1")), \
+             patch.object(ce, "find_candidate_usecases", return_value=list(uc_list)), \
+             patch.object(ce, "extract_chain_from_cpp",
+                          side_effect=lambda *a, **kw: ([fake_step], next(conn_seq), "ok")), \
+             patch.object(ce, "verify_steps", return_value=([], [], [])), \
+             patch.object(jev_judge, "enabled", return_value=True), \
+             patch.object(jev_judge, "judge_chain_relevance",
+                          return_value={"choice": "highly_relevant", "role": "review-only"}) as mock_jcr:
+            ce_res = ce.explore(start="CATIPart", target="CATIProduct", max_candidates=2)
+        jr = ce_res.get("jev_review") or {}
+        ck("Fix-20 Guarded A: ChainExplorer reviews only top-k after truncation",
+           mock_jcr.call_count == 2
+           and ce_res.get("candidate_count") == 2
+           and jr.get("budget") == 2
+           and jr.get("attempted") == 2
+           and jr.get("completed") == 2,
+           f"calls={mock_jcr.call_count}, count={ce_res.get('candidate_count')}, jr={jr}")
+
+    # 21. P2a: local_identifier_hints + identifier_plausibility skips remote call on obvious non-identifiers
+    hints = jev_judge.local_identifier_hints(["readme.txt", "scene", "爆炸图", "123", "CATPart", "MyCmd"])
+    with patch.object(jev_judge, "enabled", return_value=True), \
+         patch.object(jev_judge, "evaluate") as mock_eval:
+        ip_res = jev_judge.identifier_plausibility(["readme.txt", "scene", "爆炸图"])
+        ip_eval_calls = mock_eval.call_count
+    ck("Fix-21 P2a: local pre-screen avoids remote Jev calls for obvious non-CAA tokens",
+       hints["readme.txt"] is False and hints["scene"] is False and hints["爆炸图"] is False
+       and hints["123"] is False and hints["CATPart"] is None and hints["MyCmd"] is None
+       and ip_eval_calls == 0 and (ip_res or {}).get("model") == "local-precheck",
+       f"hints={hints}, eval_calls={ip_eval_calls}, ip_res={ip_res}")
+
+    # 22. P2b: _degraded_next_steps enforces 1 remote Jev call budget and still emits local pre-screen hint
+    def _consume_one_call(*args, **kwargs):
+        jev_judge.STATS["calls"] = jev_judge.STATS.get("calls", 0) + 1
+        return {"choice": "public_header", "role": "ordering-only"}
+
+    with patch.object(ka, "_lookup_dic", return_value=[{"name": "notes.txt", "known": False}, {"name": "CATFoo", "known": False}]), \
+         patch.object(jev_judge, "first_action", side_effect=_consume_one_call), \
+         patch.object(jev_judge, "identifier_plausibility") as mock_ip:
+        deg_steps = ka._degraded_next_steps("find CATFoo in notes.txt", ["notes.txt", "CATFoo"])
+        ip_calls_after_budget = mock_ip.call_count
+    ck("Fix-22 P2b: _degraded_next_steps caps remote Jev calls at 1 and keeps local hints",
+       ip_calls_after_budget == 0 and any("notes.txt" in s and "does not read like a CAA" in s for s in deg_steps),
+       f"ip_calls={ip_calls_after_budget}, steps={deg_steps}")
+
+    # 23. P3: explicit IntentType dispatch table rejects RenameCommand/MoveCommand & merges params
+    from intent.models import IntentType
+    expected_create_types = {
+        "CreateCommand", "CreateCommandWithDialog",
+        "DevelopFormFeature", "DevelopToolObject", "DevelopCustomTool",
+        "CreateFeature", "CreateFeatureWithFactory", "CreateExtension",
+        "CreateFramework", "CreateModule", "CreateWorkbench", "CreateWorkshop",
+        "CreateInterface", "CreateDialog", "CreateComponent",
+    }
+    valid_enum_values = {t.value for t in IntentType}
+    merged_p = Kernel._merge_intent_params(
+        {"plan": {"steps": [{"params": {"boolean_type": "", "tool_type": "body", "include_probe": True}}]}},
+        {"params": {"boolean_type": "CATBoolRemove", "tool_type": "set", "mount_mode": "form_feature"}},
+    )
+    rename_res = ka._execute_develop_plan({"intent": {"type": "RenameCommand", "name": "OldCmd", "module": "M.m"}})
+    ck("Fix-23 P3: canonical dispatch table rejects non-create intents and merges params",
+       set(Kernel._DEV_INTENT_DISPATCH.keys()) == expected_create_types
+       and expected_create_types.issubset(valid_enum_values)
+       and "RenameCommand" not in Kernel._DEV_INTENT_DISPATCH
+       and "MoveCommand" not in Kernel._DEV_INTENT_DISPATCH
+       and rename_res.get("status") == "error"
+       and merged_p.get("boolean_type") == "CATBoolRemove"
+       and merged_p.get("tool_type") == "body"
+       and merged_p.get("mount_mode") == "form_feature"
+       and merged_p.get("include_probe") is True,
+       f"rename_res={rename_res}, merged_p={merged_p}")
+
+    # 24. CreateCommandWithDialog forwards dialog_name from intent/step params; CreateCommand ignores it
+    captured_cmd_calls = []
+
+    def _fake_create_cmd(ctx, **kwargs):
+        captured_cmd_calls.append(kwargs)
+        return {"status": "pending", "changeset": None}
+
+    with patch("intents.create_executable_command", side_effect=_fake_create_cmd):
+        ka._execute_develop_plan({
+            "intent": {"type": "CreateCommandWithDialog", "name": "CmdA", "module": "M.m", "params": {"dialog_name": "FromIntentDlg"}},
+            "plan": {"steps": [{"params": {}}]},
+        }, preview=True)
+        ka._execute_develop_plan({
+            "intent": {"type": "CreateCommandWithDialog", "name": "CmdB", "module": "M.m", "params": {"dialog_name": "FromIntentDlg"}},
+            "plan": {"steps": [{"params": {"dialog_name": " FromStepDlg "}}]},
+        }, preview=True)
+        ka._execute_develop_plan({
+            "intent": {"type": "CreateCommand", "name": "CmdC", "module": "M.m", "params": {"dialog_name": "ShouldIgnoreDlg"}},
+            "plan": {"steps": [{"params": {}}]},
+        }, preview=True)
+    ck("Fix-24: CreateCommandWithDialog forwards trimmed dialog_name; CreateCommand ignores it",
+       len(captured_cmd_calls) == 3
+       and captured_cmd_calls[0].get("with_dialog") is True
+       and captured_cmd_calls[0].get("dialog_name") == "FromIntentDlg"
+       and captured_cmd_calls[1].get("with_dialog") is True
+       and captured_cmd_calls[1].get("dialog_name") == "FromStepDlg"
+       and captured_cmd_calls[2].get("with_dialog") is False
+       and captured_cmd_calls[2].get("dialog_name") is None,
+       f"calls={captured_cmd_calls}")
+
 print(f"\n{'='*60}")
 print(f"  Total: {passed}/{total} passed")
 print(f"{'='*60}")

@@ -1307,15 +1307,6 @@ class ChainExplorer:
                         key_ifaces.append(candidate_name)
             cand.key_interfaces = key_ifaces
 
-            # Optional: Jev Semantic Review
-            try:
-                from jev_judge import judge_chain_relevance
-                verdict = judge_chain_relevance(query or f"{start} to {target}", cand.to_dict())
-                if verdict:
-                    cand.jev_verdict = verdict
-            except Exception as e:
-                logger.debug("Jev review skipped: %s", e)
-
             recovered_candidates.append(cand)
             connected_count = sum(
                 1 for c in recovered_candidates
@@ -1332,6 +1323,24 @@ class ChainExplorer:
             )
         )
         recovered_candidates = recovered_candidates[:max_candidates]
+
+        # Guarded A review: only review the surviving top-k candidates after
+        # deterministic ranking & truncation, never discarded fragments.
+        jev_attempted = 0
+        jev_completed = 0
+        if recovered_candidates:
+            try:
+                from jev_judge import enabled as _jev_enabled, judge_chain_relevance
+                if _jev_enabled():
+                    jev_query = query or f"{start} to {target}"
+                    for cand in recovered_candidates:
+                        jev_attempted += 1
+                        verdict = judge_chain_relevance(jev_query, cand.to_dict())
+                        if verdict:
+                            cand.jev_verdict = verdict
+                            jev_completed += 1
+            except Exception as e:
+                logger.debug("Jev review skipped: %s", e)
 
         if not recovered_candidates:
             return {
@@ -1359,6 +1368,12 @@ class ChainExplorer:
             "source_grounded": True,
             "compiler_verified": False,
             "runtime_verified": False,
+            "jev_review": {
+                "role": "review-only",
+                "budget": max_candidates,
+                "attempted": jev_attempted,
+                "completed": jev_completed,
+            },
             "candidates": [c.to_dict() for c in recovered_candidates],
             "summary": (
                 f"Successfully recovered {len(recovered_candidates)} {tier_label} "
