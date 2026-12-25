@@ -477,12 +477,19 @@ class RepairLoop:
             description=fix_plan.get("description", f"Auto-fix: {action_name} on {file}"),
         )
 
+        try:
+            is_inside = file_path.resolve().is_relative_to(self.workspace_root.resolve())
+        except (OSError, ValueError):
+            is_inside = False
+        if not is_inside:
+            return cs
+
         if action_name == "create_file":
             if not file_path.exists():
                 cs.add_create(file_path, line or "")
 
         elif action_name == "append_line":
-            if file_path.exists() and line:
+            if file_path.is_file() and line:
                 content = read_text_strict(file_path)
                 if line not in content:
                     cs.add_patch(Patch(
@@ -493,7 +500,7 @@ class RepairLoop:
                     ))
 
         elif action_name == "insert_line":
-            if file_path.exists() and after_line and line:
+            if file_path.is_file() and after_line and line:
                 content = read_text_strict(file_path)
                 if after_line in content and line not in content:
                     cs.add_patch(Patch(
@@ -504,7 +511,7 @@ class RepairLoop:
                     ))
 
         elif action_name == "delete_line":
-            if file_path.exists():
+            if file_path.is_file():
                 delete_target = fix_plan.get("delete_target", "")
                 if delete_target:
                     content = read_text_strict(file_path)
@@ -530,7 +537,7 @@ class RepairLoop:
             # this ChangeSet, which is discarded right after apply(). The only
             # way back is the BackupManager entry apply() persists, which is
             # why run() records its rollback_id.
-            if file_path.exists():
+            if file_path.is_file():
                 cs.add_delete(file_path)
 
         return cs

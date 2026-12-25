@@ -50,7 +50,8 @@ def check_workspace(workspace_path: Path) -> dict:
 
     # Check CAA environment
     caa_env = CAAEnvironment()
-    if not caa_env.initialize():
+    has_env_config = bool(caa_env.initialize())
+    if not has_env_config:
         warnings.append("CAA environment not properly configured")
         logger.write("CAA environment check failed", "WARNING")
     else:

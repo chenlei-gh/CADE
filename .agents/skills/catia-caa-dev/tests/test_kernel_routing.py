@@ -200,6 +200,452 @@ with ExitStack() as mocks:
         f"message={r10.get('message')}",
     )
 
+    print("\n  ── P1/P2 Build/Run/Support Routing Regression Tests ──")
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        ws = Path(td)
+        (ws / "macros").mkdir()
+        (ws / "macros" / "demo.CATScript").write_text("Sub CATMain()\nEnd Sub\n", encoding="utf-8")
+        (ws / "macros" / "dev.CATScript").write_text("Sub CATMain()\nEnd Sub\n", encoding="utf-8")
+        (ws / "demo.CATScript").write_text("Sub CATMain()\nEnd Sub\n", encoding="utf-8")
+        (ws / "batch.bat").write_text("@echo off\n", encoding="utf-8")
+        (ws / "params.xml").write_text("<batch/>\n", encoding="utf-8")
+        kt = Kernel(workspace_root=str(ws))
+
+        # 1. generate docs obeys preview=True
+        with patch("docgen.generate_all") as mock_docgen:
+            rd_en = kt.execute(KernelMode.DEVELOP, "generate docs", preview=True)
+            rd_uc = kt.execute(KernelMode.DEVELOP, "Generate Docs", preview=True)
+            rd_zh = kt.execute(KernelMode.DEVELOP, "生成文档", preview=True)
+            ck("P1 docs preview returns preview status (en/UC/zh)",
+               all(x.get("status") == "preview" and x.get("data", {}).get("action") == "generate_docs"
+                   for x in (rd_en, rd_uc, rd_zh)),
+               f"statuses={[rd_en.get('status'), rd_uc.get('status'), rd_zh.get('status')]}")
+            ck("P1 docs preview does not invoke generate_all",
+               mock_docgen.call_count == 0,
+               f"call_count={mock_docgen.call_count}")
+
+        # 2. macro preserves relative subpath & blocks ../ traversal
+        rm_sub = kt.execute(KernelMode.DEVELOP, "run macro macros/demo.CATScript", preview=True)
+        rm_plan = rm_sub.get("data", {}).get("execute_plan", {})
+        ck("P1 macro preserves subpath and checks existence",
+           rm_plan.get("action") == "macro"
+           and rm_plan.get("parameters", {}).get("macro_path") == "macros/demo.CATScript"
+           and rm_plan.get("preflight", {}).get("macro_file_exists") is True,
+           f"plan={rm_plan}")
+
+        rm_trav = kt.execute(KernelMode.DEVELOP, "run macro ../outside.CATScript", preview=True)
+        rm_tplan = rm_trav.get("data", {}).get("execute_plan", {})
+        ck("P1 macro traversal does not report exists",
+           rm_tplan.get("action") == "macro"
+           and rm_tplan.get("preflight", {}).get("macro_file_exists") is False,
+           f"plan={rm_tplan}")
+
+        rm_dev = kt.execute(KernelMode.DEVELOP, "run macro dev.CATScript", preview=True)
+        rm_dplan = rm_dev.get("data", {}).get("execute_plan", {})
+        ck("P1 macro named dev.CATScript not hijacked by dev cycle",
+           rm_dplan.get("action") == "macro"
+           and rm_dplan.get("parameters", {}).get("macro_path") == "dev.CATScript",
+           f"plan={rm_dplan}")
+
+        # 3. batch extracts batch_script
+        rb_en = kt.execute(KernelMode.DEVELOP, "run batch batch.bat", preview=True)
+        rb_zh = kt.execute(KernelMode.DEVELOP, "运行批处理 batch.bat", preview=True)
+        ck("P1 batch extracts batch_script (en/zh)",
+           rb_en.get("data", {}).get("execute_plan", {}).get("parameters", {}).get("batch_script") == "batch.bat"
+           and rb_zh.get("data", {}).get("execute_plan", {}).get("parameters", {}).get("batch_script") == "batch.bat",
+           f"en={rb_en.get('data', {}).get('execute_plan', {}).get('parameters')}, zh={rb_zh.get('data', {}).get('execute_plan', {}).get('parameters')}")
+
+        # 4. caa_batch extracts param_file and guards traversal in preview & non-preview
+        rcb_en = kt.execute(KernelMode.DEVELOP, "run caa batch params.xml", preview=True)
+        rcb_zh = kt.execute(KernelMode.DEVELOP, "执行 CATBatch params.xml", preview=True)
+        ck("P1 caa_batch routes with param_file (en/zh)",
+           rcb_en.get("data", {}).get("execute_plan", {}).get("action") == "caa_batch"
+           and rcb_en.get("data", {}).get("execute_plan", {}).get("parameters", {}).get("param_file") == "params.xml"
+           and rcb_zh.get("data", {}).get("execute_plan", {}).get("action") == "caa_batch"
+           and rcb_zh.get("data", {}).get("execute_plan", {}).get("parameters", {}).get("param_file") == "params.xml",
+           f"en={rcb_en.get('data', {}).get('execute_plan')}, zh={rcb_zh.get('data', {}).get('execute_plan')}")
+
+        rcb_tp = kt.execute(KernelMode.DEVELOP, "run caa batch ../outside.xml", preview=True)
+        with patch("run.run_caa_batch") as mock_cb:
+            rcb_te = kt.execute(KernelMode.DEVELOP, "run caa batch ../outside.xml", preview=False)
+            ck("P1 caa_batch blocks ../ traversal in preview and execute",
+               rcb_tp.get("data", {}).get("execute_plan", {}).get("preflight", {}).get("param_file_exists") is False
+               and rcb_te.get("status") == "error"
+               and mock_cb.call_count == 0,
+               f"tp={rcb_tp.get('data', {}).get('execute_plan', {}).get('preflight')}, te={rcb_te}")
+
+        # 5. dev cycle not split by MultiIntentDecomposer
+        rdev_en = kt.execute(KernelMode.DEVELOP, "build and run", preview=True)
+        rdev_zh = kt.execute(KernelMode.DEVELOP, "编译并启动 CATIA", preview=True)
+        ck("P1 dev cycle routes to action=dev without multi-intent split",
+           rdev_en.get("data", {}).get("execute_plan", {}).get("action") == "dev"
+           and rdev_zh.get("data", {}).get("execute_plan", {}).get("action") == "dev",
+           f"en={rdev_en.get('data', {}).get('execute_plan', {}).get('action')}, zh={rdev_zh.get('data', {}).get('execute_plan', {}).get('action')}")
+
+        # 6. Chinese & spaced keywords + target_module / framework extraction
+        rs = kt.execute(KernelMode.DEVELOP, "关闭 CATIA", preview=True)
+        ck("P1 spaced '关闭 CATIA' routes to stop_catia",
+           rs.get("data", {}).get("execute_plan", {}).get("action") == "stop_catia",
+           f"plan={rs.get('data', {}).get('execute_plan')}")
+
+        rfw = kt.execute(KernelMode.DEVELOP, "编译 Beta.edu 模块", preview=True)
+        rfw_plan = rfw.get("data", {}).get("execute_plan", {})
+        ck("P2 '编译 Beta.edu 模块' sets requested_framework and leaves target_module None",
+           rfw_plan.get("action") == "build"
+           and rfw_plan.get("parameters", {}).get("target_module") is None
+           and rfw_plan.get("preflight", {}).get("requested_framework") == "Beta.edu",
+           f"plan={rfw_plan}")
+
+        rmod = kt.execute(KernelMode.DEVELOP, "build FooCmd.m", preview=True)
+        rmod_plan = rmod.get("data", {}).get("execute_plan", {})
+        ck("P2 'build FooCmd.m' sets target_module=FooCmd.m",
+           rmod_plan.get("action") == "build"
+           and rmod_plan.get("parameters", {}).get("target_module") == "FooCmd.m",
+           f"plan={rmod_plan}")
+
+        rreb = kt.execute(KernelMode.DEVELOP, "rebuild workspace", preview=True)
+        ck("P1 'rebuild workspace' routes to full build (-a)",
+           rreb.get("data", {}).get("execute_plan", {}).get("action") == "build"
+           and rreb.get("data", {}).get("execute_plan", {}).get("parameters", {}).get("options") == "-a",
+           f"plan={rreb.get('data', {}).get('execute_plan')}")
+
+        rrv = kt.execute(KernelMode.DEVELOP, "创建运行时视图", preview=True)
+        ck("P1 '创建运行时视图' routes to runtime_view",
+           rrv.get("data", {}).get("execute_plan", {}).get("action") == "runtime_view",
+           f"plan={rrv.get('data', {}).get('execute_plan')}")
+
+        rsp = kt.execute(KernelMode.DEVELOP, "配置前置条件", preview=True)
+        ck("P1 '配置前置条件' routes to setup_prerequisites",
+           rsp.get("data", {}).get("execute_plan", {}).get("action") == "setup_prerequisites",
+           f"plan={rsp.get('data', {}).get('execute_plan')}")
+
+        rmzh = kt.execute(KernelMode.DEVELOP, "运行宏 demo.CATScript", preview=True)
+        ck("P1 '运行宏 demo.CATScript' routes to macro",
+           rmzh.get("data", {}).get("execute_plan", {}).get("action") == "macro"
+           and rmzh.get("data", {}).get("execute_plan", {}).get("parameters", {}).get("macro_path") == "demo.CATScript",
+           f"plan={rmzh.get('data', {}).get('execute_plan')}")
+
+        # 7. Case-insensitive matching
+        rmuc = kt.execute(KernelMode.DEVELOP, "Run Macro demo.CATScript", preview=True)
+        rvuc = kt.execute(KernelMode.DEVELOP, "VERSION", preview=True)
+        ck("P2 uppercase 'Run Macro' and 'VERSION' route properly",
+           rmuc.get("data", {}).get("execute_plan", {}).get("action") == "macro"
+           and "CADE" in rvuc.get("message", ""),
+           f"macro={rmuc.get('data', {}).get('execute_plan', {}).get('action')}, ver={rvuc.get('message')}")
+
+        # 8. clean workspace vs clean build
+        with patch("clean.clean_workspace", return_value={"status": "ok", "message": "dry run"}) as mock_clean:
+            rcw = kt.execute(KernelMode.DEVELOP, "clean workspace", preview=True)
+            rcw_zh = kt.execute(KernelMode.DEVELOP, "清理工作区", preview=True)
+            ck("P2 'clean workspace' / '清理工作区' call clean_workspace(dry_run=True)",
+               rcw.get("status") == "preview"
+               and rcw_zh.get("status") == "preview"
+               and mock_clean.call_count == 2
+               and all(c.kwargs.get("dry_run") is True for c in mock_clean.call_args_list),
+               f"calls={mock_clean.call_args_list}, statuses={[rcw.get('status'), rcw_zh.get('status')]}")
+
+            rcb = kt.execute(KernelMode.DEVELOP, "clean build", preview=True)
+            ck("P2 'clean build' routes to build and does not call clean_workspace",
+               rcb.get("data", {}).get("execute_plan", {}).get("action") == "build"
+               and mock_clean.call_count == 2,
+               f"plan={rcb.get('data', {}).get('execute_plan')}, calls={mock_clean.call_count}")
+
+# ── Deep-Audit Bugfix Regression Tests (8 fixes) ──
+print("\n  ── Deep-Audit Bugfix Regression Tests ──")
+import tempfile
+from kernel import compute_plan_digest
+import workspace as ws_mod
+
+with tempfile.TemporaryDirectory() as tmp_parent:
+    parent = Path(tmp_parent)
+    ws_dir = parent / "ws"
+    evil_dir = parent / "ws_evil"
+    ws_dir.mkdir()
+    evil_dir.mkdir()
+    (ws_dir / "ok.CATScript").write_text("Sub CATMain()\nEnd Sub\n", encoding="utf-8")
+    (ws_dir / "ok.bat").write_text("echo ok\n", encoding="utf-8")
+    (evil_dir / "pwn.CATScript").write_text("Sub CATMain()\nEnd Sub\n", encoding="utf-8")
+    (evil_dir / "pwn.bat").write_text("echo pwn\n", encoding="utf-8")
+    (evil_dir / "pwn.xml").write_text("<root/>\n", encoding="utf-8")
+
+    # 1. workspace.check_workspace() must not raise NameError for has_env_config
+    with patch("workspace.CAAEnvironment") as mock_env_cls:
+        mock_env_cls.return_value.initialize.return_value = False
+        ws_res = ws_mod.check_workspace(ws_dir)
+    ck("Fix-1 check_workspace returns bool env_config without NameError",
+       isinstance(ws_res, dict) and ws_res.get("env_config") is False and ws_res.get("status") in ("ok", "warning", "invalid"),
+       f"got={ws_res}")
+
+    ka = Kernel(workspace_root=str(ws_dir))
+
+    # 2. _resolve_confined_path rejects sibling-prefix bypass and traversal
+    ck("Fix-2 _resolve_confined_path rejects sibling prefix & traversal",
+       ka._resolve_confined_path("../ws_evil/pwn.CATScript") is None
+       and ka._resolve_confined_path(str(evil_dir / "pwn.CATScript")) is None
+       and ka._resolve_confined_path("ok.CATScript") == (ws_dir / "ok.CATScript").resolve(),
+       "confinement check failed")
+
+    # 3. _execute_plan_dict batch passes resolved absolute path
+    batch_plan = {
+        "type": "execution_plan",
+        "version": 1,
+        "action": "batch",
+        "workspace_root": str(ws_dir),
+        "parameters": {"batch_script": "ok.bat"},
+        "command_preview": "run_catia_batch(ok.bat)",
+        "preflight": {},
+        "planned_steps": ["verify_batch_file", "execute_batch"],
+        "file_preconditions": {},
+    }
+    batch_plan["plan_digest"] = compute_plan_digest(batch_plan)
+    with patch("run.run_catia_batch", return_value={"status": "success", "message": "ok"}) as mock_batch:
+        rb = ka._execute_plan_dict(batch_plan)
+    ck("Fix-3 execute_plan batch passes resolved absolute path",
+       rb.get("status") == "ok"
+       and mock_batch.call_count == 1
+       and mock_batch.call_args.kwargs.get("batch_script") == str((ws_dir / "ok.bat").resolve()),
+       f"res={rb}, kwargs={mock_batch.call_args}")
+
+    # 4. _execute_plan_dict dev branch propagates start_catia_runtime failure/timeout
+    dev_plan = {
+        "type": "execution_plan",
+        "version": 1,
+        "action": "dev",
+        "workspace_root": str(ws_dir),
+        "parameters": {},
+        "command_preview": "build + start CATIA",
+        "preflight": {},
+        "planned_steps": ["build", "start_catia"],
+        "file_preconditions": {},
+    }
+    dev_plan["plan_digest"] = compute_plan_digest(dev_plan)
+    with patch("build.incremental_build", return_value={"status": "success", "message": "built"}):
+        with patch("run.start_catia_runtime", return_value={"status": "started", "execution": {"status": "timeout"}, "message": "timed out"}):
+            rdev_to = ka._execute_plan_dict(dev_plan)
+        with patch("run.start_catia_runtime", return_value={"status": "error", "message": "boom"}):
+            rdev_err = ka._execute_plan_dict(dev_plan)
+    ck("Fix-4 execute_plan dev propagates r_run timeout and error",
+       rdev_to.get("status") == "error" and rdev_to.get("execution", {}).get("status") == "timeout"
+       and rdev_err.get("status") == "error",
+       f"timeout={rdev_to}, err={rdev_err}")
+
+    # 5. _handle_build_run non-preview macro/batch confine paths & propagate errors
+    with patch("run.run_catia_macro", return_value={"status": "error", "message": "macro failed"}) as mock_mac:
+        rm_esc = ka.execute(KernelMode.DEVELOP, "run macro ../ws_evil/pwn.CATScript", preview=False)
+        rm_ok = ka.execute(KernelMode.DEVELOP, "run macro ok.CATScript", preview=False)
+    ck("Fix-2b build_run non-preview macro confines & propagates error",
+       rm_esc.get("status") == "error"
+       and rm_ok.get("status") == "error"
+       and mock_mac.call_count == 1
+       and mock_mac.call_args.args[0] == str((ws_dir / "ok.CATScript").resolve()),
+       f"esc={rm_esc}, ok={rm_ok}, calls={mock_mac.call_args_list}")
+
+    with patch("run.run_catia_batch", return_value={"status": "error", "message": "batch failed"}) as mock_b2:
+        rb_esc = ka.execute(KernelMode.DEVELOP, "run batch ../ws_evil/pwn.bat", preview=False)
+        rb_ok = ka.execute(KernelMode.DEVELOP, "run batch ok.bat", preview=False)
+    ck("Fix-2c build_run non-preview batch confines & propagates error",
+       rb_esc.get("status") == "error"
+       and rb_ok.get("status") == "error"
+       and mock_b2.call_count == 1
+       and mock_b2.call_args.kwargs.get("batch_script") == str((ws_dir / "ok.bat").resolve()),
+       f"esc={rb_esc}, ok={rb_ok}, calls={mock_b2.call_args_list}")
+
+    # 6. _handle_repair routes rename_interface, rename_module (case-insensitive) & hyphenated rollback ID
+    with patch("refactor.rename_interface", return_value={"status": "ok", "message": "iface ok"}) as mock_ri, \
+         patch("refactor.rename_module", return_value={"status": "ok", "message": "mod ok"}) as mock_rm, \
+         patch("actions.rollback_operation", return_value={"status": "ok", "message": "rb ok"}) as mock_rb:
+        r_ri = ka.execute(KernelMode.REPAIR, "Rename Interface IOld to INew in MyMod.m")
+        r_rm = ka.execute(KernelMode.REPAIR, "RENAME MODULE OldMod.m to NewMod.m in MyFw.edu")
+        r_rb = ka.execute(KernelMode.REPAIR, "Rollback TO 20261223-205905")
+    ck("Fix-5/6 repair routes rename_interface, rename_module & hyphenated rollback ID",
+       r_ri.get("status") == "ok" and mock_ri.call_args.args[1:] == ("MyMod.m", "IOld", "INew")
+       and r_rm.get("status") == "ok" and mock_rm.call_args.args[1:] == ("MyFw.edu", "OldMod.m", "NewMod.m")
+       and r_rb.get("status") == "ok" and mock_rb.call_args.args[1] == "20261223-205905",
+       f"ri={mock_ri.call_args}, rm={mock_rm.call_args}, rb={mock_rb.call_args}")
+
+    # 7. _handle_analyze whitespace-tolerant status, Path 0.2 exclusions & Chinese diagnostics
+    with patch("run.check_catia_running", return_value={"status": "running"}) as mock_chk, \
+         patch("run.start_catia_runtime", return_value={"status": "started"}) as mock_st, \
+         patch("diagnostics.diagnose_workspace", return_value={"total": 0}) as mock_diag:
+        r_st = ka.execute(KernelMode.ANALYZE, "查看 CATIA 状态")
+        r_ex1 = ka.execute(KernelMode.ANALYZE, "构建 CATIA")
+        r_ex2 = ka.execute(KernelMode.ANALYZE, "批处理 CATIA")
+        r_ex3 = ka.execute(KernelMode.ANALYZE, "查看 catbatch")
+        r_dg1 = ka.execute(KernelMode.ANALYZE, "诊断工作区")
+        r_dg2 = ka.execute(KernelMode.ANALYZE, "检查工作区")
+    ck("Fix-7 analyze handles spaced Chinese status, Path 0.2 exclusions & Chinese diagnostics",
+       r_st.get("status") == "running" and mock_chk.call_count == 1
+       and mock_st.call_count == 0
+       and mock_diag.call_count == 2
+       and r_dg1.get("status") == "ok" and r_dg2.get("status") == "ok",
+       f"st_res={r_st}, chk={mock_chk.call_count}, st={mock_st.call_count}, diag={mock_diag.call_count}, ex={[r_ex1.get('message'), r_ex2.get('message'), r_ex3.get('message')]}")
+
+    # 8. clean_workspace deduplicates case-variant matches on case-insensitive FS
+    from clean import clean_workspace
+    clean_ws = Path(td) / "clean_ws"
+    obj_dir = clean_ws / "MyFw.edu" / "MyMod.m" / "Objects"
+    obj_dir.mkdir(parents=True)
+    (obj_dir / "a.obj").write_bytes(b"x" * 1024)
+    c_dry = clean_workspace(clean_ws, dry_run=True)
+    c_real = clean_workspace(clean_ws, dry_run=False)
+    ck("Fix-8 clean_workspace deduplicates Objects/objects matches",
+       c_dry.get("objects_found") == 1
+       and c_real.get("status") == "success"
+       and c_real.get("objects_found") == 1
+       and c_real.get("objects_deleted") == 1
+       and c_real.get("objects_failed") == 0
+       and not obj_dir.exists(),
+       f"dry={c_dry}, real={c_real}")
+
+    # 9. BackupManager.rollback confines manifest paths & guards missing fields
+    import json
+    from backup import BackupManager
+    bm_ws = Path(td) / "bm_ws"
+    bm_ws.mkdir()
+    outside_victim = Path(td) / "outside_victim.txt"
+    outside_victim.write_text("KEEP", encoding="utf-8")
+    inside_file = bm_ws / "inside.txt"
+    inside_file.write_text("STAY", encoding="utf-8")
+    bm = BackupManager(bm_ws)
+
+    # 9a: out-of-workspace created entry aborts before mutating anything
+    bid_evil = "20261225_000001_000001"
+    bdir_evil = bm.backup_dir / bid_evil
+    bdir_evil.mkdir(parents=True)
+    (bdir_evil / "manifest.json").write_text(json.dumps({
+        "backup_id": bid_evil,
+        "action": "test_evil",
+        "created": ["inside.txt", "../outside_victim.txt"],
+    }), encoding="utf-8")
+    rb_evil = bm.rollback(bid_evil)
+    ck("Fix-9a rollback rejects out-of-workspace created path before mutating",
+       rb_evil.get("status") == "error"
+       and outside_victim.exists()
+       and inside_file.exists(),
+       f"rb_evil={rb_evil}")
+
+    # 9b: missing created/action fields do not raise KeyError; directory in created ignored
+    sub_dir = bm_ws / "some_dir"
+    sub_dir.mkdir()
+    bid_min = "20261225_000002_000002"
+    bdir_min = bm.backup_dir / bid_min
+    bdir_min.mkdir(parents=True)
+    (bdir_min / "manifest.json").write_text(json.dumps({
+        "backup_id": bid_min,
+    }), encoding="utf-8")
+    rb_min = bm.rollback(bid_min)
+    bid_dir = "20261225_000003_000003"
+    bdir_dir = bm.backup_dir / bid_dir
+    bdir_dir.mkdir(parents=True)
+    (bdir_dir / "manifest.json").write_text(json.dumps({
+        "backup_id": bid_dir,
+        "created": ["some_dir"],
+    }), encoding="utf-8")
+    rb_dir = bm.rollback(bid_dir)
+    ck("Fix-9b rollback handles missing created/action & directory entry safely",
+       rb_min.get("status") == "success" and rb_min.get("action") == "unknown"
+       and rb_dir.get("status") == "success" and sub_dir.is_dir(),
+       f"rb_min={rb_min}, rb_dir={rb_dir}")
+
+    # 9c: corrupt/non-dict manifest returns error cleanly
+    bid_bad = "20261225_000004_000004"
+    bdir_bad = bm.backup_dir / bid_bad
+    bdir_bad.mkdir(parents=True)
+    (bdir_bad / "manifest.json").write_text("[]", encoding="utf-8")
+    rb_bad = bm.rollback(bid_bad)
+    ck("Fix-9c rollback rejects non-object manifest cleanly",
+       rb_bad.get("status") == "error",
+       f"rb_bad={rb_bad}")
+
+    # 10. cmd_edit_logic rejects out-of-workspace targets before reading disk
+    import io
+    from contextlib import redirect_stdout
+    import cade
+    secret_file = evil_dir / "secret.txt"
+    secret_file.write_text("TOP_SECRET_MARKER", encoding="utf-8")
+    buf_rel = io.StringIO()
+    with redirect_stdout(buf_rel):
+        rc_rel = cade.cmd_edit_logic(["--file", "../ws_evil/secret.txt", "--reason", "test", "--workspace", str(ws_dir)])
+    buf_abs = io.StringIO()
+    with redirect_stdout(buf_abs):
+        rc_abs = cade.cmd_edit_logic(["--file", str(secret_file), "--reason", "test", "--workspace", str(ws_dir)])
+    out_rel, out_abs = buf_rel.getvalue(), buf_abs.getvalue()
+    ck("Fix-10 cmd_edit_logic rejects traversal & absolute out-of-workspace target",
+       rc_rel == 1 and "outside workspace" in out_rel and "TOP_SECRET_MARKER" not in out_rel
+       and rc_abs == 1 and "outside workspace" in out_abs and "TOP_SECRET_MARKER" not in out_abs,
+       f"rc_rel={rc_rel} out_rel={out_rel!r}, rc_abs={rc_abs} out_abs={out_abs!r}")
+
+    # 11. _exec_build_cmd preserves timeout result when finally unlink raises OSError
+    import subprocess
+    import build as build_mod
+    t_tmp = Path(td) / "mock_build.tmp"
+    t_bat = Path(td) / "mock_build.bat"
+    t_tmp.write_text("", encoding="ascii")
+    t_bat.write_text("", encoding="ascii")
+    class _FakeEnv:
+        def load_config(self): return True
+        def run_command(self, cmd, ws): return (["cmd"], "echo ok")
+    class _FakeTmp:
+        def __init__(self, p): self.name = str(p)
+        def close(self): pass
+    with patch.object(build_mod, "CAAEnvironment", _FakeEnv), \
+         patch("tempfile.NamedTemporaryFile", side_effect=[_FakeTmp(t_tmp), _FakeTmp(t_bat)]), \
+         patch("subprocess.run", side_effect=subprocess.TimeoutExpired("cmd", 1)), \
+         patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+        r_to = build_mod._exec_build_cmd("echo ok", ws_dir, timeout=1)
+    ck("Fix-11 _exec_build_cmd preserves timeout when temp unlink hits PermissionError",
+       r_to.get("status") == "timeout",
+       f"r_to={r_to}")
+
+    # 12. RepairLoop._build_fix_changeset confines paths before read & ignores dirs
+    import repair as repair_mod
+    rl = repair_mod.RepairLoop(ws_dir)
+    sub_rdir = ws_dir / "rdir"
+    sub_rdir.mkdir()
+    with patch.object(repair_mod, "read_text_strict") as mock_rts:
+        cs_esc = rl._build_fix_changeset({"action": "append_line", "file": "../ws_evil/secret.txt", "line": "x"})
+        cs_dir = rl._build_fix_changeset({"action": "append_line", "file": "rdir", "line": "x"})
+        cs_del_dir = rl._build_fix_changeset({"action": "delete_file", "file": "rdir"})
+    ck("Fix-12 _build_fix_changeset rejects traversal & directories before read",
+       mock_rts.call_count == 0
+       and not cs_esc.patches and not cs_esc.created and not cs_esc.deleted
+       and not cs_dir.patches and not cs_del_dir.deleted,
+       f"calls={mock_rts.call_count}")
+
+    # 13. cleanup_old_backups handles missing backup_id & failed delete honestly
+    with patch.object(bm, "list_backups", return_value=[
+        {"backup_id": "20261225_100001_000001"},
+        {"timestamp": "2026-12-25"},
+        {"backup_id": "20261225_100002_000002"},
+    ]), patch.object(bm, "delete_backup", return_value={"status": "error", "message": "locked"}):
+        cl_res = bm.cleanup_old_backups(keep_count=1)
+    ck("Fix-13 cleanup_old_backups reports partial and excludes failed deletes",
+       cl_res.get("status") == "partial"
+       and cl_res.get("kept") == ["20261225_100001_000001"]
+       and cl_res.get("deleted") == []
+       and len(cl_res.get("failed", [])) == 2,
+       f"cl_res={cl_res}")
+
+    # 14. run_catia_macro rejects dir; run_catia_batch rejects missing/dir batch_script
+    import run as run_mod
+    r_m_dir = run_mod.run_catia_macro(str(ws_dir))
+    r_b_miss = run_mod.run_catia_batch(str(ws_dir / "no_such.CATScript"))
+    r_b_dir = run_mod.run_catia_batch(str(ws_dir))
+    ck("Fix-14 run_catia_macro/batch reject missing files and directories",
+       r_m_dir.get("status") == "error"
+       and r_b_miss.get("status") == "error"
+       and r_b_dir.get("status") == "error",
+       f"m_dir={r_m_dir}, b_miss={r_b_miss}, b_dir={r_b_dir}")
+
+    # 15. mcp_server.handle_tool tolerates None arguments without AttributeError
+    import mcp_server
+    r_mcp = mcp_server.handle_tool("develop", None)
+    ck("Fix-15 mcp_server.handle_tool handles None arguments cleanly",
+       r_mcp.get("status") == "error" and "requires" in r_mcp.get("message", ""),
+       f"r_mcp={r_mcp}")
+
 print(f"\n{'='*60}")
 print(f"  Total: {passed}/{total} passed")
 print(f"{'='*60}")
+sys.exit(0 if passed == total else 1)

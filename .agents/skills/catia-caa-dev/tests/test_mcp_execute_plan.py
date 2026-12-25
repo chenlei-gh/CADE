@@ -492,7 +492,7 @@ def main():
                 "execute_plan": batch_plan_valid,
             })
             check("Test 17c: batch with valid script executes", res_b_valid.get("status") == "ok")
-            check("Test 17d: run_catia_batch received batch_script path", mock_batch.call_args[1].get("batch_script") == "test_job.bat")
+            check("Test 17d: run_catia_batch received batch_script path", mock_batch.call_args[1].get("batch_script") == str(batch_file.resolve()))
 
         # 17e: path traversal in batch_script rejected
         batch_plan_trav = dict(batch_plan_none)

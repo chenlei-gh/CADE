@@ -176,8 +176,86 @@ class BackupManager:
                 "message": f"Backup '{backup_id}' is corrupted (missing manifest)",
             }
 
-        with open(manifest_file, "r", encoding="utf-8") as f:
-            manifest = json.load(f)
+        try:
+            with open(manifest_file, "r", encoding="utf-8") as f:
+                manifest = json.load(f)
+        except Exception as e:
+            return {
+                "status": "error",
+                "message": f"Backup '{backup_id}' is corrupted (invalid manifest: {e})",
+            }
+
+        if not isinstance(manifest, dict):
+            return {
+                "status": "error",
+                "message": f"Backup '{backup_id}' is corrupted (manifest must be an object)",
+            }
+
+        created_entries = manifest.get("created", [])
+        if not isinstance(created_entries, list):
+            return {
+                "status": "error",
+                "message": f"Backup '{backup_id}' is corrupted (manifest 'created' must be a list)",
+            }
+
+        ws_resolved = self.workspace_root.resolve()
+
+        def _resolve_in_workspace(raw_path) -> Optional[Path]:
+            if not isinstance(raw_path, (str, Path)) or not str(raw_path):
+                return None
+            candidate = Path(raw_path)
+            target = candidate if candidate.is_absolute() else (self.workspace_root / candidate)
+            try:
+                resolved = target.resolve()
+                if not resolved.is_relative_to(ws_resolved):
+                    return None
+            except (OSError, ValueError):
+                return None
+            return target
+
+        # Validate every path before mutating the workspace.
+        violations = []
+        created_targets = []
+        for created_file in created_entries:
+            target = _resolve_in_workspace(created_file)
+            if target is None:
+                violations.append(f"created:{created_file}")
+            else:
+                created_targets.append((created_file, target))
+
+        modified_dir = backup_path / "modified"
+        modified_targets = []
+        if modified_dir.exists():
+            for backup_file in modified_dir.rglob("*"):
+                if backup_file.is_file():
+                    rel_path = backup_file.relative_to(modified_dir)
+                    target_file = _resolve_in_workspace(rel_path)
+                    if target_file is None:
+                        violations.append(f"modified:{rel_path}")
+                    else:
+                        modified_targets.append((backup_file, rel_path, target_file))
+
+        deleted_dir = backup_path / "deleted"
+        deleted_targets = []
+        if deleted_dir.exists():
+            for backup_file in deleted_dir.rglob("*"):
+                if backup_file.is_file():
+                    rel_path = backup_file.relative_to(deleted_dir)
+                    target_file = _resolve_in_workspace(rel_path)
+                    if target_file is None:
+                        violations.append(f"deleted:{rel_path}")
+                    else:
+                        deleted_targets.append((backup_file, rel_path, target_file))
+
+        if violations:
+            return {
+                "status": "error",
+                "message": (
+                    f"Rollback aborted: path(s) outside workspace_root: "
+                    f"{', '.join(violations)}"
+                ),
+                "violations": violations,
+            }
 
         restored = {
             "deleted_created_files": [],
@@ -186,33 +264,22 @@ class BackupManager:
         }
 
         # 1. Delete files that were created
-        for created_file in manifest["created"]:
-            file_path = self.workspace_root / created_file
-            if file_path.exists():
+        for created_file, file_path in created_targets:
+            if file_path.is_file() or file_path.is_symlink():
                 file_path.unlink()
                 restored["deleted_created_files"].append(created_file)
 
         # 2. Restore modified files
-        modified_dir = backup_path / "modified"
-        if modified_dir.exists():
-            for backup_file in modified_dir.rglob("*"):
-                if backup_file.is_file():
-                    rel_path = backup_file.relative_to(modified_dir)
-                    target_file = self.workspace_root / rel_path
-                    target_file.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(backup_file, target_file)
-                    restored["restored_modified_files"].append(str(rel_path))
+        for backup_file, rel_path, target_file in modified_targets:
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(backup_file, target_file)
+            restored["restored_modified_files"].append(str(rel_path))
 
         # 3. Restore deleted files
-        deleted_dir = backup_path / "deleted"
-        if deleted_dir.exists():
-            for backup_file in deleted_dir.rglob("*"):
-                if backup_file.is_file():
-                    rel_path = backup_file.relative_to(deleted_dir)
-                    target_file = self.workspace_root / rel_path
-                    target_file.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(backup_file, target_file)
-                    restored["restored_deleted_files"].append(str(rel_path))
+        for backup_file, rel_path, target_file in deleted_targets:
+            target_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(backup_file, target_file)
+            restored["restored_deleted_files"].append(str(rel_path))
 
         # Disk changed (files removed / restored): cached snapshots are stale.
         snapshot_invalidation.bump()
@@ -221,7 +288,7 @@ class BackupManager:
             "status": "success",
             "message": f"Successfully rolled back to {backup_id}",
             "backup_id": backup_id,
-            "action": manifest["action"],
+            "action": manifest.get("action", "unknown"),
             "restored": restored,
         }
 
@@ -316,21 +383,35 @@ class BackupManager:
 
         deleted = []
         kept = []
+        failed = []
 
         for i, backup in enumerate(backups):
-            backup_id = backup["backup_id"]
+            if not isinstance(backup, dict):
+                failed.append({"backup_id": None, "error": "invalid manifest entry"})
+                continue
+            backup_id = backup.get("backup_id")
+            if not backup_id:
+                failed.append({"backup_id": None, "error": "missing backup_id"})
+                continue
             if i < keep_count:
                 kept.append(backup_id)
             else:
-                self.delete_backup(backup_id)
-                deleted.append(backup_id)
+                res = self.delete_backup(backup_id)
+                if isinstance(res, dict) and res.get("status") == "success":
+                    deleted.append(backup_id)
+                else:
+                    err = res.get("message", "delete failed") if isinstance(res, dict) else "delete failed"
+                    failed.append({"backup_id": backup_id, "error": err})
 
-        return {
-            "status": "success",
+        result = {
+            "status": "success" if not failed else "partial",
             "message": f"Kept {len(kept)} backups, deleted {len(deleted)}",
             "deleted": deleted,
             "kept": kept,
         }
+        if failed:
+            result["failed"] = failed
+        return result
 
 
 # ═══════════════════════════════════════════════════════════════════

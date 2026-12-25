@@ -7,6 +7,7 @@ Output: JSON with clean result
 """
 
 import argparse
+import os
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -47,12 +48,19 @@ def clean_workspace(workspace_path: Path, dry_run: bool = False) -> dict:
     failed_dirs = []
     total_size = 0
 
-    # Search for Objects directories (common patterns)
+    # Search for Objects directories (common patterns).
+    # Deduplicate by normalized resolved path so case-insensitive filesystems
+    # (Windows) do not count or delete the same Objects directory twice.
     patterns = ["**/Objects", "**/objects", "**/OBJ"]
+    seen_dirs = set()
 
     for pattern in patterns:
         for obj_dir in workspace_path.glob(pattern):
             if obj_dir.is_dir():
+                norm_key = os.path.normcase(str(obj_dir.resolve()))
+                if norm_key in seen_dirs:
+                    continue
+                seen_dirs.add(norm_key)
                 # Calculate size
                 try:
                     dir_size = sum(

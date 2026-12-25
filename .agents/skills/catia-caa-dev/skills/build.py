@@ -3134,10 +3134,12 @@ def _exec_build_cmd(command: str, workspace_path: Path, timeout: int = 300) -> d
     except Exception as e:
         return error_result(f"Command exception: {e}")
     finally:
-        if tmpfile.exists():
-            tmpfile.unlink()
-        if batfile.exists():
-            batfile.unlink()
+        for _tmp in (tmpfile, batfile):
+            try:
+                if _tmp.exists():
+                    _tmp.unlink()
+            except OSError:
+                pass
 
 
 def main():

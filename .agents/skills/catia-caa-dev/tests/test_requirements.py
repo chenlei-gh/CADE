@@ -142,6 +142,27 @@ ck("non-UI intent does not surface 4-axis questions",
    FOUR_AXES.isdisjoint(plain_ids),
    f"got {sorted(plain_ids)}")
 
+# ═══════════════════════════════════════════════════════════════════
+# [9] Non-create component verb must not trigger CreateComponent
+# ═══════════════════════════════════════════════════════════════════
+print("\n[9] Component verb disambiguation")
+rep_res = clarifier.analyze("replace part component")
+rep_tr = getattr(rep_res, "typed_requirement", None)
+ck("replace part component is not CreateComponent",
+   rep_tr is not None
+   and rep_tr.user_explicit_type != "CreateComponent"
+   and rep_tr.recommended_intent_type != "CreateComponent",
+   f"user_explicit={getattr(rep_tr, 'user_explicit_type', None)}, rec={getattr(rep_tr, 'recommended_intent_type', None)}")
+
+cre_res = clarifier.analyze("create component Foo")
+cre_tr = getattr(cre_res, "typed_requirement", None)
+ck("create component Foo remains CreateComponent",
+   cre_tr is not None
+   and cre_tr.user_explicit_type == "CreateComponent"
+   and cre_tr.recommended_intent_type == "CreateComponent",
+   f"user_explicit={getattr(cre_tr, 'user_explicit_type', None)}, rec={getattr(cre_tr, 'recommended_intent_type', None)}")
+
 print(f"\n{'='*60}")
 print(f"  Total: {passed}/{total} passed")
 print(f"{'='*60}")
+sys.exit(0 if passed == total else 1)

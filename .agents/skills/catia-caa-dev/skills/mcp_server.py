@@ -297,6 +297,8 @@ def _execute_authorized_plan(ws: str, execute_plan: Any) -> dict:
 
 
 def handle_tool(name: str, args: dict) -> dict:
+    if not isinstance(args, dict):
+        args = {}
     ws = args.get("workspace", WORKSPACE)
     request_val = args.get("request")
     has_request = isinstance(request_val, str) and bool(request_val.strip())
@@ -388,8 +390,10 @@ def main():
                 sys.stdout.flush()
 
             elif method == "tools/call":
-                tool_name = msg["params"]["name"]
-                tool_args = msg["params"].get("arguments", {})
+                params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+                tool_name = params.get("name", "")
+                raw_args = params.get("arguments")
+                tool_args = raw_args if isinstance(raw_args, dict) else {}
                 result = handle_tool(tool_name, tool_args)
                 response = {
                     "jsonrpc": "2.0",
@@ -399,8 +403,22 @@ def main():
                 sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
                 sys.stdout.flush()
 
+            elif method == "ping":
+                response = {"jsonrpc": "2.0", "id": msg_id, "result": {}}
+                sys.stdout.write(json.dumps(response) + "\n")
+                sys.stdout.flush()
+
             elif method == "notifications/initialized":
                 pass  # ack silently
+
+            elif msg_id is not None:
+                response = {
+                    "jsonrpc": "2.0",
+                    "id": msg_id,
+                    "error": {"code": -32601, "message": f"Method not found: {method}"},
+                }
+                sys.stdout.write(json.dumps(response) + "\n")
+                sys.stdout.flush()
 
         except json.JSONDecodeError:
             continue

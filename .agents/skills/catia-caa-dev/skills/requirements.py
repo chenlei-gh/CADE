@@ -494,6 +494,17 @@ class RequirementsClarifier:
             "for feature", "to feature", "on feature", "in feature"
         )) or (domain in ("visualization", "notification") and not any(k in req_lower for k in ("创建特征", "新建特征", "create feature", "make feature")))
 
+        _has_create_verb = any(k in req_lower for k in (
+            "create", "new", "add", "build", "make", "implement", "scaffold", "develop",
+            "创建", "新建", "添加", "构建", "实现", "开发", "生成",
+        ))
+        _has_non_create_verb = any(k in req_lower for k in (
+            "replace", "swap", "delete", "remove", "check", "update", "modify",
+            "rename", "inspect", "find", "search",
+            "替换", "更换", "删除", "移除", "检查", "更新", "修改", "重命名", "查找",
+        ))
+        is_target_component = _has_non_create_verb and not _has_create_verb
+
         explicit_mapping = [
             (("mechanical form feature", "form feature", "原生实体特征", "实体特征", "partbody特征", "partbody挂载"), "DevelopFormFeature"),
             (("tool object", "mechanical set", "mechanical element", "工具对象", "独立工具", "part根节点挂载", "part根挂载"), "DevelopToolObject"),
@@ -512,6 +523,8 @@ class RequirementsClarifier:
         user_explicit = None
         for keywords, itype in explicit_mapping:
             if itype == "CreateFeature" and is_target_feature:
+                continue
+            if itype == "CreateComponent" and is_target_component:
                 continue
             if any(k in req_lower for k in keywords):
                 user_explicit = itype

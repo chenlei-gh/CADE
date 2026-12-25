@@ -1131,7 +1131,19 @@ def cmd_edit_logic(args):
 
     from utils import decode_text_strict, read_text_with_encoding, text_encoding_for
 
-    target = ws / file_arg
+    target_raw = Path(file_arg)
+    target = target_raw if target_raw.is_absolute() else (ws / target_raw)
+    try:
+        is_inside = target.resolve().is_relative_to(ws.resolve())
+    except (OSError, ValueError):
+        is_inside = False
+    if not is_inside:
+        print(json.dumps({
+            "status": "error",
+            "message": f"target path is outside workspace: {file_arg}",
+        }, ensure_ascii=False))
+        return 1
+
     expected_enc = text_encoding_for(target)
     if content_file:
         content_path = Path(content_file)

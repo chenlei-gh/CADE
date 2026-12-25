@@ -1710,7 +1710,7 @@ def run_catia_macro(
         Dictionary with execution result
     """
     mp = Path(macro_path)
-    if not mp.exists():
+    if not mp.is_file():
         return {"status": "error", "message": f"Macro file not found: {macro_path}"}
 
     caa_env = CAAEnvironment()
@@ -1794,6 +1794,9 @@ def run_catia_batch(
 
     extra = ["-batch"]
     if batch_script:
+        bp = Path(batch_script)
+        if not bp.is_file():
+            return {"status": "error", "message": f"Batch script not found: {batch_script}"}
         extra.extend(["-macro", batch_script])
 
     try:

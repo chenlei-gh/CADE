@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 
 logger = logging.getLogger("cade.kernel")
@@ -410,7 +411,27 @@ class Kernel:
         except Exception:
             pass
 
-        # Phase 0: Multi-Intent Decomposition (v3.1) — BEFORE clarification
+        # Phase 0: Route pure dev-cycle requests ("build and run", "编译并启动 CATIA")
+        # before MultiIntentDecomposer so they are not split into two separate ChangeSets.
+        _req_low = request.lower()
+        _dev_construct_terms = (
+            "command", "dialog", "panel", "workbench", "feature", "interface",
+            "extension", "module", "framework", "macro", "batch", "catbatch",
+            "命令", "对话框", "面板", "工作台", "特征", "接口", "扩展", "模块", "框架",
+            "宏", "批处理", "create ", "new ", "创建", "新建",
+        )
+        if not any(t in _req_low for t in _dev_construct_terms) and (
+            re.search(r"(?<![.\w])dev(?![.\w])", _req_low)
+            or (
+                any(k in _req_low for k in ("build", "compile", "编译", "构建"))
+                and any(k in _req_low for k in ("run", "start", "launch", "运行", "启动"))
+            )
+        ):
+            dev_res = self._handle_build_run(request, preview=preview)
+            if dev_res:
+                return dev_res
+
+        # Phase 0.1: Multi-Intent Decomposition (v3.1) — BEFORE clarification
         # Split compound requests first so clarification doesn't short-circuit.
         try:
             from requirements import MultiIntentDecomposer
@@ -593,13 +614,15 @@ class Kernel:
             self._state = KernelState.COMPLETED
             return investigation_result
 
+        request_compact = re.sub(r"\s+", "", request_lower)
+
         # ── Path 0.1: CATIA Runtime Status Probe (Read-only) ──
         status_kws = (
             "catia running", "check catia", "check if catia", "is catia running",
             "catia是否运行", "catia是否在运行", "catia在运行吗", "catia运行状态",
             "查catia状态", "查看catia状态", "检查catia状态", "catia进程",
         )
-        if any(kw in request_lower for kw in status_kws):
+        if any(kw in request_lower or kw in request_compact for kw in status_kws):
             try:
                 from run import check_catia_running
                 r = check_catia_running()
@@ -617,10 +640,10 @@ class Kernel:
             "启动catia", "打开catia", "开catia", "启动软件", "打开软件",
             "查看catia", "开启catia", "运行catia",
         )
-        if any(kw in request_lower for kw in start_kws) or (
+        if any(kw in request_lower or kw in request_compact for kw in start_kws) or (
             "catia" in request_lower and any(act in request_lower for act in ("启动", "打开", "运行", "开启", "查看", "start", "launch", "open"))
         ):
-            if not any(k in request_lower for k in ("stop", "kill", "停止", "关闭", "dev", "build", "编译", "macro", "batch", "宏")):
+            if not any(k in request_lower for k in ("stop", "kill", "停止", "关闭", "dev", "build", "编译", "构建", "macro", "batch", "catbatch", "宏", "批处理")):
                 try:
                     from run import start_catia_runtime
                     r = start_catia_runtime(workspace_path=str(self.workspace_root), entrypoint="kernel", orchestrated_by_kernel=True)
@@ -638,7 +661,6 @@ class Kernel:
             "t1-t9", "t1~t9", "b1-b2", "b1~b2", "c1-c3", "c1~c3",
         )
         if any(kw in request_lower for kw in verify_mff_kws):
-            import re
             try:
                 from form_feature_verifier import verify_form_feature
 
@@ -698,7 +720,7 @@ class Kernel:
             pass
 
         # ── Path 1: Diagnostics ──
-        if any(kw in request_lower for kw in ("diagnos", "check", "inspect", "validate", "verify")):
+        if any(kw in request_lower for kw in ("diagnos", "check", "inspect", "validate", "verify", "诊断", "检查工作区", "验证工作区", "校验")):
             try:
                 from diagnostics import diagnose_workspace
                 ctx = self.action_context
@@ -716,7 +738,6 @@ class Kernel:
         if any(kw in request_lower for kw in ("depend", "impact", "graph", "visualiz")):
             try:
                 from actions import get_dependencies, visualize_dependencies
-                import re
                 ctx = self.action_context
                 entity_match = re.search(r'(?:of|for)\s+(\w+)', request)
                 entity = entity_match.group(1) if entity_match else None
@@ -825,22 +846,37 @@ class Kernel:
                 ctx.refresh()
                 snapshot = ctx.snapshot
                 # Extract params
-                import re
-                rename_match = re.search(r'rename\s+(?:command\s+)?(\w+)\s+to\s+(\w+)\s+(?:in\s+)?(\w+(?:\.\w+)?)?', request)
-                move_match = re.search(r'move\s+(?:command\s+)?(\w+)\s+(?:from\s+)?(\w+(?:\.\w+)?)\s+(?:to\s+)?(\w+(?:\.\w+)?)', request)
+                rename_iface_match = re.search(r'rename\s+interface\s+(\w+)\s+to\s+(\w+)(?:\s+(?:in\s+)?(\w+(?:\.\w+)?))?', request, re.IGNORECASE)
+                rename_mod_match = re.search(r'rename\s+module\s+(\w+(?:\.\w+)?)\s+to\s+(\w+(?:\.\w+)?)(?:\s+(?:in\s+)?(\w+(?:\.\w+)?))?', request, re.IGNORECASE)
+                rename_match = re.search(r'rename\s+(?:command\s+)?(\w+)\s+to\s+(\w+)(?:\s+(?:in\s+)?(\w+(?:\.\w+)?))?', request, re.IGNORECASE)
+                move_match = re.search(r'move\s+(?:command\s+)?(\w+)\s+(?:from\s+)?(\w+(?:\.\w+)?)\s+(?:to\s+)?(\w+(?:\.\w+)?)', request, re.IGNORECASE)
+                if rename_iface_match:
+                    from refactor import rename_interface
+                    old, new, mod = rename_iface_match.groups()
+                    result = rename_interface(snapshot, mod or "", old, new)
+                    self._state = KernelState.COMPLETED
+                    return KernelResult(status="error" if result.get("status") == "error" else "ok", mode="repair", state=self._state.value,
+                        message=result.get("message", f"Renamed interface {old} -> {new}"), data=result).to_dict()
+                if rename_mod_match:
+                    from refactor import rename_module
+                    old, new, fw = rename_mod_match.groups()
+                    result = rename_module(snapshot, fw or "", old, new)
+                    self._state = KernelState.COMPLETED
+                    return KernelResult(status="error" if result.get("status") == "error" else "ok", mode="repair", state=self._state.value,
+                        message=result.get("message", f"Renamed module {old} -> {new}"), data=result).to_dict()
                 if rename_match:
                     from refactor import rename_command
                     old, new, mod = rename_match.groups()
                     result = rename_command(snapshot, mod or "", old, new)
                     self._state = KernelState.COMPLETED
-                    return KernelResult(status="ok", mode="repair", state=self._state.value,
+                    return KernelResult(status="error" if result.get("status") == "error" else "ok", mode="repair", state=self._state.value,
                         message=result.get("message", f"Renamed {old} -> {new}"), data=result).to_dict()
                 if move_match:
                     from refactor import move_command
                     cmd, src, tgt = move_match.groups()
                     result = move_command(snapshot, src, tgt, cmd)
                     self._state = KernelState.COMPLETED
-                    return KernelResult(status="ok", mode="repair", state=self._state.value,
+                    return KernelResult(status="error" if result.get("status") == "error" else "ok", mode="repair", state=self._state.value,
                         message=result.get("message", f"Moved {cmd}"), data=result).to_dict()
             except ImportError:
                 pass
@@ -850,8 +886,7 @@ class Kernel:
             try:
                 from actions import list_rollback_points, rollback_operation
                 ctx = self.action_context
-                import re
-                id_match = re.search(r'(?:to|id)\s+(\w+)', request)
+                id_match = re.search(r'(?:to|id)\s+([A-Za-z0-9._-]+)', request, re.IGNORECASE)
                 if id_match:
                     result = rollback_operation(ctx, id_match.group(1))
                 else:
@@ -3129,11 +3164,9 @@ class Kernel:
                 return {"status": "error", "message": "macro_path parameter is required for macro action"}
             if not macro_path.endswith(".CATScript"):
                 return {"status": "error", "message": "macro_path must end with .CATScript"}
-            if ".." in macro_path or macro_path.startswith("/") or macro_path.startswith("\\"):
-                return {"status": "error", "message": "macro_path traversal is forbidden"}
-            target_macro_file = (curr_ws / macro_path).resolve()
-            if not str(target_macro_file).lower().startswith(str(curr_ws).lower()):
-                return {"status": "error", "message": "macro_path must be within workspace"}
+            target_macro_file = self._resolve_confined_path(macro_path, base_dir=curr_ws)
+            if target_macro_file is None:
+                return {"status": "error", "message": "macro_path traversal is forbidden or escapes workspace"}
             if not target_macro_file.is_file():
                 return {"status": "error", "message": f"Macro file does not exist: {macro_path}"}
 
@@ -3167,18 +3200,18 @@ class Kernel:
             batch_script = params.get("batch_script")
             if batch_script is not None and not isinstance(batch_script, str):
                 return {"status": "error", "message": "batch_script must be a string or null"}
+            target_script = None
             if batch_script:
-                if ".." in batch_script or batch_script.startswith("/") or batch_script.startswith("\\"):
-                    return {"status": "error", "message": "batch_script traversal is forbidden"}
-                target_script = (curr_ws / batch_script).resolve()
-                if not str(target_script).lower().startswith(str(curr_ws).lower()):
-                    return {"status": "error", "message": "batch_script must be within workspace"}
+                target_script = self._resolve_confined_path(batch_script, base_dir=curr_ws)
+                if target_script is None:
+                    return {"status": "error", "message": "batch_script traversal is forbidden or escapes workspace"}
                 if not target_script.is_file():
                     return {"status": "error", "message": f"Batch script does not exist: {batch_script}"}
 
             from run import run_catia_batch
             res = run_catia_batch(
-                batch_script=batch_script, workspace_path=str(self.workspace_root)
+                batch_script=str(target_script) if target_script is not None else None,
+                workspace_path=str(self.workspace_root),
             )
             is_ok = res.get("status") not in ("error", "timeout", "failed") if isinstance(res, dict) else False
             return {
@@ -3194,11 +3227,9 @@ class Kernel:
             param_file = params.get("param_file")
             if not isinstance(param_file, str) or not param_file:
                 return {"status": "error", "message": "param_file is required"}
-            if ".." in param_file or param_file.startswith(("/", "\\")):
-                return {"status": "error", "message": "param_file traversal is forbidden"}
-            target_param = (curr_ws / param_file).resolve()
-            if not str(target_param).lower().startswith(str(curr_ws).lower()):
-                return {"status": "error", "message": "param_file must be within workspace"}
+            target_param = self._resolve_confined_path(param_file, base_dir=curr_ws)
+            if target_param is None:
+                return {"status": "error", "message": "param_file traversal is forbidden or escapes workspace"}
             if not target_param.is_file():
                 return {"status": "error", "message": f"Parameter file does not exist: {param_file}"}
 
@@ -3292,13 +3323,44 @@ class Kernel:
                 entrypoint="kernel",
                 orchestrated_by_kernel=True
             )
-            return {
-                "status": "ok",
+            run_exec_status = r_run.get("execution", {}).get("status") if isinstance(r_run, dict) and isinstance(r_run.get("execution"), dict) else None
+            if run_exec_status is not None:
+                run_ok = (run_exec_status == "completed")
+            else:
+                run_ok = r_run.get("status") not in ("error", "timeout", "failed") if isinstance(r_run, dict) else True
+            ret = {
+                "status": "ok" if run_ok else "error",
                 "data": {"build": r_build, "run": r_run},
-                "message": f"Dev complete. Build: {r_build.get('message', '')}; Run: {r_run.get('message', '') if isinstance(r_run, dict) else 'CATIA started'}"
+                "message": (
+                    f"Dev complete. Build: {r_build.get('message', '')}; Run: {r_run.get('message', '') if isinstance(r_run, dict) else 'CATIA started'}"
+                    if run_ok
+                    else f"Dev build succeeded, but CATIA launch failed: {r_run.get('message', 'CATIA launch failed') if isinstance(r_run, dict) else 'CATIA launch failed'}"
+                ),
             }
+            if isinstance(r_run, dict) and "execution" in r_run:
+                ret["execution"] = r_run["execution"]
+            if isinstance(r_run, dict) and "verification" in r_run:
+                ret["verification"] = r_run["verification"]
+            return ret
 
         return {"status": "error", "message": f"Unhandled action: {action}"}
+
+    def _resolve_confined_path(self, rel_path: str, base_dir: Optional[Path] = None) -> Optional[Path]:
+        """Resolve rel_path strictly inside base_dir (default workspace_root)."""
+        if not isinstance(rel_path, str) or not rel_path:
+            return None
+        if rel_path.startswith(("/", "\\")):
+            return None
+        p = Path(rel_path)
+        if p.is_absolute() or ".." in p.parts:
+            return None
+        base_resolved = (base_dir if base_dir is not None else self.workspace_root).resolve()
+        target = (base_resolved / rel_path).resolve()
+        try:
+            target.relative_to(base_resolved)
+        except ValueError:
+            return None
+        return target
 
     # ─── Intent Detection ──────────────────────────────────────
 
@@ -4361,6 +4423,7 @@ class Kernel:
         import re
         self._state = KernelState.GENERATING
         request_lower = request.lower()
+        request_compact = re.sub(r'\s+', '', request_lower)
 
         # Build
         try:
@@ -4368,7 +4431,10 @@ class Kernel:
             ws = self.workspace_root
 
             # Setup prerequisite path (auto-link to CATIA installation)
-            if any(kw in request_lower for kw in ("setup prereq", "setup workspace", "init workspace")):
+            if any(kw in request_lower for kw in (
+                "setup prereq", "setup workspace", "init workspace",
+                "配置前置条件", "设置前置条件", "初始化工作区",
+            )):
                 if preview:
                     plan = {
                         "type": "execution_plan",
@@ -4404,11 +4470,35 @@ class Kernel:
             )
             if (
                 not _is_develop_construct_req
-                and (re.search(r'\bbuild\b', request_lower) or any(kw in request_lower for kw in ("compile", "mkmk")))
+                and (
+                    re.search(r'\b(?:re)?build\b', request_lower)
+                    or any(kw in request_lower for kw in ("compile", "mkmk", "编译", "构建", "重编"))
+                )
+                and not (
+                    any(k in request_lower for k in ("run", "start", "launch", "运行", "启动"))
+                    and not any(t in request_lower for t in ("command", "dialog", "命令", "对话框"))
+                )
             ):
-                n = int(re.search(r'(\d+)\s*thread', request).group(1)) if re.search(r'(\d+)\s*thread', request) else 8
-                options = "-a -g" if "debug" in request else ("-a" if "full" in request else ("-a -u" if "clean" in request else "-u -a"))
+                n = int(re.search(r'(\d+)\s*thread', request_lower).group(1)) if re.search(r'(\d+)\s*thread', request_lower) else 8
+                is_full = "full" in request_lower or "全量" in request_lower or "rebuild" in request_lower or "重新编译" in request_lower or "重编" in request_lower
+                is_clean = "clean" in request_lower or "清理" in request_lower
+                is_debug = "debug" in request_lower or "调试" in request_lower
+                options = "-a -g" if is_debug else ("-a" if is_full else ("-a -u" if is_clean else "-u -a"))
+
+                # Extract explicit *.m module target (build_workspace only scopes *.m, not *.edu)
+                mod_m = re.search(r'(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*\.m)(?![A-Za-z0-9_])', request)
+                target_module = mod_m.group(1) if mod_m else None
+                fw_m = re.search(r'(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*\.edu)(?![A-Za-z0-9_])', request)
+                req_fw = fw_m.group(1) if (fw_m and not target_module) else None
+
                 if preview:
+                    preflight = {
+                        "workspace_valid": bool(self.workspace_root.exists()),
+                        "catia_not_running": True,
+                    }
+                    if req_fw:
+                        preflight["requested_framework"] = req_fw
+                    cmd_preview = f"mkmk {options}" + (f" ({target_module})" if target_module else "")
                     plan = {
                         "type": "execution_plan",
                         "version": 1,
@@ -4416,14 +4506,11 @@ class Kernel:
                         "workspace_root": str(self.workspace_root),
                         "parameters": {
                             "options": options,
-                            "target_module": None,
+                            "target_module": target_module,
                             "skip_gate": False,
                         },
-                        "command_preview": f"mkmk {options}",
-                        "preflight": {
-                            "workspace_valid": bool(self.workspace_root.exists()),
-                            "catia_not_running": True,
-                        },
+                        "command_preview": cmd_preview,
+                        "preflight": preflight,
                         "planned_steps": [
                             "verify_env", "check_catia_lock", "ensure_identity_cards",
                             "setup_prerequisites", "mkmk", "verify_build", "sync_runtime_view"
@@ -4438,15 +4525,18 @@ class Kernel:
                         data={"execute_plan": plan, "preview": True},
                     ).to_dict()
 
-                r = (full_build(ws, entrypoint="kernel", orchestrated_by_kernel=True) if "full" in request else
-                     clean_build(ws, entrypoint="kernel", orchestrated_by_kernel=True) if "clean" in request else
-                     build_with_threads(ws, n, entrypoint="kernel", orchestrated_by_kernel=True) if "thread" in request else
-                     incremental_build(ws, entrypoint="kernel", orchestrated_by_kernel=True))
+                build_kwargs = {"entrypoint": "kernel", "orchestrated_by_kernel": True}
+                if target_module:
+                    build_kwargs["target_module"] = target_module
+                r = (full_build(ws, **build_kwargs) if is_full else
+                     clean_build(ws, **build_kwargs) if is_clean else
+                     build_with_threads(ws, n, **build_kwargs) if "thread" in request_lower else
+                     incremental_build(ws, **build_kwargs))
                 self._state = KernelState.COMPLETED
                 return KernelResult(status="ok", mode="develop", state=self._state.value,
                     message=r.get("message", "Build complete."), data=r if isinstance(r, dict) else {}).to_dict()
 
-            if "runtime view" in request_lower or "runtimeview" in request_lower:
+            if any(kw in request_lower for kw in ("runtime view", "runtimeview", "运行时视图", "运行视图")):
                 if preview:
                     plan = {
                         "type": "execution_plan",
@@ -4473,6 +4563,39 @@ class Kernel:
         except ImportError:
             pass
 
+        # Clean build artifacts (Objects dirs)
+        if (
+            not any(kw in request_lower for kw in ("build", "rebuild", "compile", "编译", "构建"))
+            and (
+                (re.search(r'\bclean\b', request_lower) and any(kw in request_lower for kw in ("workspace", "objects", "artifacts", "obj")) )
+                or any(kw in request_lower for kw in ("清理工作区", "清除构建", "清理编译", "清空objects", "清理objects", "清理构建产物"))
+                or request_lower.strip() in ("clean", "清理")
+            )
+        ):
+            try:
+                from clean import clean_workspace
+                r = clean_workspace(self.workspace_root, dry_run=preview)
+                self._state = KernelState.COMPLETED
+                if preview:
+                    preview_data = (
+                        {k: v for k, v in r.items() if k not in ("status", "message")}
+                        if isinstance(r, dict) else {}
+                    )
+                    preview_data["preview"] = True
+                    return KernelResult(
+                        status="preview", mode="develop", state=self._state.value,
+                        message="Preview: clean_workspace(dry_run=True) executed (no files deleted).",
+                        data=preview_data,
+                    ).to_dict()
+                return KernelResult(
+                    status=r.get("status", "ok") if isinstance(r, dict) else "ok",
+                    mode="develop", state=self._state.value,
+                    message=r.get("message", "Workspace cleaned.") if isinstance(r, dict) else "Workspace cleaned.",
+                    data=r if isinstance(r, dict) else {},
+                ).to_dict()
+            except ImportError:
+                pass
+
         # Icon Generation / Deployment
         icon_parsed = self._parse_icon_request(request, allow_noun_only=False)
         if icon_parsed is not None:
@@ -4495,8 +4618,8 @@ class Kernel:
                     message=r.get("status", "checked") if isinstance(r, dict) else str(r),
                     data=r if isinstance(r, dict) else {}).to_dict()
 
-            stop_kws = ("stop catia", "kill catia", "停止catia", "关闭catia", "杀掉catia", "结束catia")
-            if any(kw in request_lower for kw in stop_kws):
+            stop_kws = ("stopcatia", "killcatia", "停止catia", "关闭catia", "杀掉catia", "结束catia")
+            if any(kw in request_compact for kw in stop_kws):
                 force_val = True if ("force" in request_lower or "kill" in request_lower or "强制" in request_lower) else False
                 if preview:
                     plan = {
@@ -4526,7 +4649,16 @@ class Kernel:
             # substring test ("dev" in request) hijacked any request merely
             # containing "dev" ("develop a dialog", "DeviceCmd") into a
             # mkmk build + CATIA launch before intent detection could run.
-            if re.search(r"\bdev\b", request_lower) or ("build" in request_lower and "run" in request_lower) or ("编译" in request_lower and "运行" in request_lower):
+            if (
+                re.search(r"(?<![.\w])dev(?![.\w])", request_lower)
+                or (
+                    any(k in request_lower for k in ("build", "compile", "编译", "构建"))
+                    and any(k in request_lower for k in ("run", "start", "launch", "运行", "启动"))
+                )
+            ) and not any(t in request_lower for t in (
+                "command", "dialog", "panel", "workbench", "macro", "batch", "catbatch",
+                "命令", "对话框", "面板", "工作台", "宏", "批处理",
+            )):
                 if preview:
                     plan = {
                         "type": "execution_plan",
@@ -4558,12 +4690,12 @@ class Kernel:
                     data={"build": r_build, "run": r_run}).to_dict()
 
             start_kws = (
-                "start catia", "launch catia", "run catia", "open catia",
-                "start cnext", "launch cnext", "open cnext",
+                "startcatia", "launchcatia", "runcatia", "opencatia",
+                "startcnext", "launchcnext", "opencnext",
                 "启动catia", "打开catia", "开catia", "启动软件", "打开软件",
                 "查看catia", "开启catia", "运行catia",
             )
-            is_start_request = any(kw in request_lower for kw in start_kws) or (
+            is_start_request = any(kw in request_compact for kw in start_kws) or (
                 "catia" in request_lower and any(act in request_lower for act in ("启动", "打开", "运行", "开启", "查看", "start", "launch", "open"))
             )
             if is_start_request:
@@ -4595,22 +4727,30 @@ class Kernel:
                 return KernelResult(status="ok", mode="develop", state=self._state.value,
                     message="CATIA started.", data=r if isinstance(r, dict) else {}).to_dict()
 
-            if "macro" in request:
-                m = re.search(r'([\w.-]+\.CATScript)', request)
-                macro_name = m.group(1) if m else "macro.CATScript"
+            if any(kw in request_lower for kw in ("macro", "运行宏", "执行宏")):
+                m = re.search(r'((?:[\w.-]+[\\/])*[\w.-]+\.CATScript)', request, flags=re.IGNORECASE)
+                macro_name = m.group(1).replace("\\", "/") if m else "macro.CATScript"
                 if preview:
-                    macro_path_obj = self.workspace_root / macro_name
+                    ws_resolved = self.workspace_root.resolve()
+                    macro_exists = False
                     macro_sha = None
-                    if macro_path_obj.is_file():
-                        import hashlib
-                        h = hashlib.sha256()
-                        with open(macro_path_obj, "rb") as f:
-                            while chunk := f.read(65536):
-                                h.update(chunk)
-                        macro_sha = h.hexdigest()
+                    if ".." not in Path(macro_name).parts and not Path(macro_name).is_absolute():
+                        macro_path_obj = (ws_resolved / macro_name).resolve()
+                        try:
+                            macro_path_obj.relative_to(ws_resolved)
+                            if macro_path_obj.is_file():
+                                macro_exists = True
+                                import hashlib
+                                h = hashlib.sha256()
+                                with open(macro_path_obj, "rb") as f:
+                                    while chunk := f.read(65536):
+                                        h.update(chunk)
+                                macro_sha = h.hexdigest()
+                        except ValueError:
+                            pass
                     file_preconds = {
                         macro_name: {
-                            "exists": macro_path_obj.is_file(),
+                            "exists": macro_exists,
                             "sha256": macro_sha,
                         }
                     }
@@ -4621,7 +4761,7 @@ class Kernel:
                         "workspace_root": str(self.workspace_root),
                         "parameters": {"macro_path": macro_name},
                         "command_preview": f"run_catia_macro({macro_name})",
-                        "preflight": {"macro_file_exists": macro_path_obj.is_file()},
+                        "preflight": {"macro_file_exists": macro_exists},
                         "planned_steps": ["verify_macro_file", "check_file_baseline", "execute_macro"],
                         "file_preconditions": file_preconds,
                     }
@@ -4633,23 +4773,112 @@ class Kernel:
                         data={"execute_plan": plan, "preview": True},
                     ).to_dict()
 
+                target_macro_file = self._resolve_confined_path(macro_name)
+                if target_macro_file is None:
+                    self._state = KernelState.FAILED
+                    return KernelResult(status="error", mode="develop", state=self._state.value,
+                        message=f"macro_path traversal is forbidden or escapes workspace: {macro_name}").to_dict()
                 r = run_catia_macro(
-                    macro_name, workspace_path=str(self.workspace_root)
+                    str(target_macro_file), workspace_path=str(self.workspace_root)
+                )
+                is_ok = r.get("status") not in ("error", "timeout", "failed") if isinstance(r, dict) else True
+                self._state = KernelState.COMPLETED if is_ok else KernelState.FAILED
+                return KernelResult(
+                    status="ok" if is_ok else "error", mode="develop", state=self._state.value,
+                    message=r.get("message", "Macro executed.") if isinstance(r, dict) else "Macro executed.",
+                    data=r if isinstance(r, dict) else {},
+                ).to_dict()
+
+            # CAA CATBatch (descriptor-driven *.xml) — must precede generic script batch
+            xml_m = re.search(r'((?:[\w.-]+[\\/])*[\w.-]+\.xml)', request, flags=re.IGNORECASE)
+            if (
+                any(kw in request_lower for kw in ("catbatch", "caa batch"))
+                or (any(kw in request_lower for kw in ("batch", "批处理")) and xml_m)
+            ):
+                param_file = xml_m.group(1).replace("\\", "/") if xml_m else None
+                if preview:
+                    ws_resolved = self.workspace_root.resolve()
+                    param_exists = False
+                    if param_file and ".." not in Path(param_file).parts and not Path(param_file).is_absolute():
+                        p_obj = (ws_resolved / param_file).resolve()
+                        try:
+                            p_obj.relative_to(ws_resolved)
+                            param_exists = p_obj.is_file()
+                        except ValueError:
+                            pass
+                    plan = {
+                        "type": "execution_plan",
+                        "version": 1,
+                        "action": "caa_batch",
+                        "workspace_root": str(self.workspace_root),
+                        "parameters": {"param_file": param_file or "", "dry_run": False, "timeout": 900},
+                        "command_preview": f"run_caa_batch({param_file or '<param.xml>'})",
+                        "preflight": {"param_file_exists": param_exists},
+                        "planned_steps": ["verify_param_file", "execute_catbatch"],
+                        "file_preconditions": {},
+                    }
+                    plan["plan_digest"] = compute_plan_digest(plan)
+                    self._state = KernelState.COMPLETED
+                    return KernelResult(
+                        status="pending_execution", mode="develop", state=self._state.value,
+                        message="Execution plan generated for action 'caa_batch'. Explicit authorization required via develop(execute_plan=...).",
+                        data={"execute_plan": plan, "preview": True},
+                    ).to_dict()
+                if not param_file:
+                    self._state = KernelState.FAILED
+                    return KernelResult(
+                        status="error", mode="develop", state=self._state.value,
+                        message="caa_batch requires a parameter XML file (e.g. params.xml).",
+                    ).to_dict()
+                ws_resolved = self.workspace_root.resolve()
+                param_path_obj = (ws_resolved / param_file).resolve()
+                try:
+                    if ".." in Path(param_file).parts or Path(param_file).is_absolute():
+                        raise ValueError("path escapes workspace")
+                    param_path_obj.relative_to(ws_resolved)
+                except ValueError:
+                    self._state = KernelState.FAILED
+                    return KernelResult(
+                        status="error", mode="develop", state=self._state.value,
+                        message=f"caa_batch param_file escapes workspace: {param_file}",
+                    ).to_dict()
+                from run import run_caa_batch
+                r = run_caa_batch(
+                    param_file=str(param_path_obj),
+                    workspace_path=str(self.workspace_root),
                 )
                 self._state = KernelState.COMPLETED
-                return KernelResult(status="ok", mode="develop", state=self._state.value,
-                    message="Macro executed.").to_dict()
+                st_ok = isinstance(r, dict) and r.get("status") in ("success", "dry_run", "ok")
+                return KernelResult(
+                    status="ok" if st_ok else "error", mode="develop", state=self._state.value,
+                    message=r.get("message", "CAA batch executed.") if isinstance(r, dict) else "CAA batch executed.",
+                    data=r if isinstance(r, dict) else {},
+                ).to_dict()
 
-            if "batch" in request:
+            if any(kw in request_lower for kw in ("batch", "批处理")):
+                script_m = re.search(r'((?:[\w.-]+[\\/])*[\w.-]+\.(?:bat|cmd|CATScript))', request, flags=re.IGNORECASE)
+                batch_script = script_m.group(1).replace("\\", "/") if script_m else None
                 if preview:
+                    preflight = {}
+                    if batch_script:
+                        ws_resolved = self.workspace_root.resolve()
+                        b_exists = False
+                        if ".." not in Path(batch_script).parts and not Path(batch_script).is_absolute():
+                            b_obj = (ws_resolved / batch_script).resolve()
+                            try:
+                                b_obj.relative_to(ws_resolved)
+                                b_exists = b_obj.is_file()
+                            except ValueError:
+                                pass
+                        preflight["batch_script_exists"] = b_exists
                     plan = {
                         "type": "execution_plan",
                         "version": 1,
                         "action": "batch",
                         "workspace_root": str(self.workspace_root),
-                        "parameters": {"batch_script": None},
-                        "command_preview": "run_catia_batch",
-                        "preflight": {},
+                        "parameters": {"batch_script": batch_script},
+                        "command_preview": f"run_catia_batch({batch_script})" if batch_script else "run_catia_batch",
+                        "preflight": preflight,
                         "planned_steps": ["verify_batch_file", "execute_batch"],
                         "file_preconditions": {},
                     }
@@ -4661,15 +4890,29 @@ class Kernel:
                         data={"execute_plan": plan, "preview": True},
                     ).to_dict()
 
-                r = run_catia_batch(workspace_path=str(self.workspace_root))
-                self._state = KernelState.COMPLETED
-                return KernelResult(status="ok", mode="develop", state=self._state.value,
-                    message="Batch executed.").to_dict()
+                target_batch_file = None
+                if batch_script:
+                    target_batch_file = self._resolve_confined_path(batch_script)
+                    if target_batch_file is None:
+                        self._state = KernelState.FAILED
+                        return KernelResult(status="error", mode="develop", state=self._state.value,
+                            message=f"batch_script traversal is forbidden or escapes workspace: {batch_script}").to_dict()
+                r = run_catia_batch(
+                    batch_script=str(target_batch_file) if target_batch_file is not None else None,
+                    workspace_path=str(self.workspace_root),
+                )
+                is_ok = r.get("status") not in ("error", "timeout", "failed") if isinstance(r, dict) else True
+                self._state = KernelState.COMPLETED if is_ok else KernelState.FAILED
+                return KernelResult(
+                    status="ok" if is_ok else "error", mode="develop", state=self._state.value,
+                    message=r.get("message", "Batch executed.") if isinstance(r, dict) else "Batch executed.",
+                    data=r if isinstance(r, dict) else {},
+                ).to_dict()
         except ImportError:
             pass
 
         # Setup / Version / Docs / Prereq
-        if any(kw in request for kw in ("setup", "configure", "environment", "detect catia")):
+        if any(kw in request_lower for kw in ("setup", "configure", "environment", "detect catia")):
             try:
                 from env import CAAEnvironment
                 env = CAAEnvironment(); env.load_config()
@@ -4679,11 +4922,18 @@ class Kernel:
                     message=f"CATIA: {info.get('catia_version', 'unknown')}", data=info).to_dict()
             except ImportError:
                 pass
-        if "version" in request:
+        if "version" in request_lower:
             self._state = KernelState.COMPLETED
             return KernelResult(status="ok", mode="develop", state=self._state.value,
                 message="CADE v3.2.1", data={"version": "3.2.1"}).to_dict()
-        if any(kw in request for kw in ("docs", "documentation", "generate doc")):
+        if any(kw in request_lower for kw in ("docs", "documentation", "generate doc", "生成文档", "导出文档")):
+            if preview:
+                self._state = KernelState.COMPLETED
+                return KernelResult(
+                    status="preview", mode="develop", state=self._state.value,
+                    message="Preview: documentation would be generated (not executed).",
+                    data={"preview": True, "action": "generate_docs", "workspace_root": str(self.workspace_root)},
+                ).to_dict()
             try:
                 from docgen import generate_all
                 generate_all(str(self.workspace_root))
@@ -4692,7 +4942,7 @@ class Kernel:
             self._state = KernelState.COMPLETED
             return KernelResult(status="ok", mode="develop", state=self._state.value,
                 message="Documentation generated.").to_dict()
-        if "prereq" in request or "prerequisite" in request:
+        if "prereq" in request_lower or "prerequisite" in request_lower or "前置条件" in request_lower:
             self._state = KernelState.COMPLETED
             return KernelResult(status="ok", mode="develop", state=self._state.value,
                 message="Prerequisites: use 'cade prereq' CLI for full management.").to_dict()

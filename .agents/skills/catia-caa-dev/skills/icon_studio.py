@@ -712,8 +712,6 @@ def _render_pixel_stamp_clock(size: int, bg_color: Tuple[int, int, int]) -> Imag
 
     return g.result()
 
-    return g.result()
-
 
 def _render_pixel_part_to_asm(size: int, bg_color: Tuple[int, int, int]) -> Image.Image:
     """A high-contrast gold mechanical bushing seated into an assembly base plate."""
