@@ -369,6 +369,17 @@ check("collapses blank line runs", "\n\n\n" not in comp["error"] and "'Foo.h'" i
 check("deduplicates exact repeated error dicts",
       len(comp["errors"]) == 2 and comp["errors"][0] == {"file": "A.cpp", "line": 10, "message": "boom"})
 
+warn_only_build = {
+    "status": "ok",
+    "error_count": 0,
+    "warning_count": 0,
+    "gate_warnings": [{"rule": "cross_file_closure", "message": "private header leak"}],
+}
+opt_warn_only = optimize(warn_only_build, mode="auto")
+check("preserves gate_warnings on warn-only ok build",
+      opt_warn_only.get("gate_warnings") == warn_only_build["gate_warnings"],
+      f"got={opt_warn_only}")
+
 
 # ═══════════════════════════════════════════════════════════════
 # Summary

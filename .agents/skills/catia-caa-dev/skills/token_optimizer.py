@@ -147,6 +147,7 @@ _PASSTHROUGH_KEYS = (
     "verification_failed", # top-level flag set by kernel Phase 3
     "rollback_id",         # undo handle for an applied ChangeSet
     "next_steps",          # ordered recovery actions after a negative verdict
+    "gate_warnings",       # non-blocking build_gate warnings (e.g. cross-file closure)
 )
 
 

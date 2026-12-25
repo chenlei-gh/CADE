@@ -709,41 +709,36 @@ def create_command(
                 content=f'    new {name}Hdr("{cpp_base}.{name}", "{cpp_base}", "{name}", (void*)NULL);',
             ))
 
-    # --- 5. Ensure Imakefile has WIZARD_LINK_MODULES (append, don't overwrite) ---
+    # --- 5. Ensure Imakefile has WIZARD_LINK_MODULES and wires it into LINK_WITH ---
     if mod.imakefile_path().exists():
         old = read_text_strict(mod.imakefile_path())
         if "WIZARD_LINK_MODULES" not in old:
-            if "LINK_WITH" not in old:
+            wizard_block = (
+                "# DO NOT EDIT :: 3DS WIZARDS WILL ADD CODE HERE\n"
+                "WIZARD_LINK_MODULES =  \\\n"
+                "JS0GROUP \\\n"
+                "JS0FM \\\n"
+                "CATApplicationFrame \\\n"
+                "CATDialogEngine \\\n"
+                "CATCmdDialogAgents \\\n"
+                "DI0PANV2 \n"
+                "# END WIZARD EDITION ZONE\n"
+            )
+            link_with_re = re.compile(r"^([ \t]*LINK_WITH[ \t]*=[ \t]*)", re.MULTILINE)
+            if link_with_re.search(old):
+                updated = link_with_re.sub(r"\1$(WIZARD_LINK_MODULES) ", old, count=1)
+                nl = "\r\n" if "\r\n" in old else "\n"
+                block = wizard_block.replace("\n", nl)
+                updated = updated.rstrip() + nl + nl + block
+                cs.add_modify(mod.imakefile_path(), updated)
+            else:
                 cs.add_patch(Patch(
                     file=mod.imakefile_path(),
                     operation="append",
                     target="",
                     content="\n#INSERTION ZONE NOT FOUND, MOVE AND APPEND THIS VARIABLE IN YOUR LINK STATEMENT\n"
                             "LINK_WITH = $(WIZARD_LINK_MODULES)\n"
-                            "# DO NOT EDIT :: 3DS WIZARDS WILL ADD CODE HERE\n"
-                            "WIZARD_LINK_MODULES =  \\\n"
-                            "JS0GROUP \\\n"
-                            "JS0FM \\\n"
-                            "CATApplicationFrame \\\n"
-                            "CATDialogEngine \\\n"
-                            "CATCmdDialogAgents \\\n"
-                            "DI0PANV2 \n"
-                            "# END WIZARD EDITION ZONE\n",
-                ))
-            else:
-                cs.add_patch(Patch(
-                    file=mod.imakefile_path(),
-                    operation="append",
-                    target="",
-                    content="\n# DO NOT EDIT :: 3DS WIZARDS WILL ADD CODE HERE\n"
-                            "WIZARD_LINK_MODULES =  \\\n"
-                            "JS0GROUP \\\n"
-                            "JS0FM \\\n"
-                            "CATApplicationFrame \\\n"
-                            "CATDialogEngine \\\n"
-                            "CATCmdDialogAgents \\\n"
-                            "DI0PANV2 \n"
-                            "# END WIZARD EDITION ZONE\n",
+                            + wizard_block,
                 ))
 
     # --- 6. Framework .dico — register addin ---
@@ -780,16 +775,19 @@ def create_command(
             missing = [p for p in ui_prereqs if not re.search(rf'<prerequisite\s+name="{p}"', ic_text)]
             if missing:
                 nl = "\r\n" if "\r\n" in ic_text else "\n"
-                lines = ic_text.splitlines()
-                close_idx = -1
-                for idx, line in enumerate(lines):
-                    if re.search(r'</([a-zA-Z0-9_:-]+)>', line):
-                        close_idx = idx
                 injections = [f'  <prerequisite name="{p}" access="Protected" />' for p in missing]
-                if close_idx >= 0:
-                    for inj in reversed(injections):
-                        lines.insert(close_idx, inj)
-                    new_text = nl.join(lines) + (nl if ic_text.endswith(("\r\n", "\n")) else "")
+                matches = list(re.finditer(r'</([a-zA-Z0-9_:-]+)>', ic_text))
+                if matches:
+                    last = matches[-1]
+                    line_start = max(
+                        ic_text.rfind("\n", 0, last.start()),
+                        ic_text.rfind("\r", 0, last.start()),
+                    ) + 1
+                    before_tag = ic_text[line_start:last.start()]
+                    if not before_tag.strip():
+                        new_text = ic_text[:line_start] + nl.join(injections) + nl + ic_text[line_start:]
+                    else:
+                        new_text = ic_text[:last.start()] + nl + nl.join(injections) + nl + ic_text[last.start():]
                 else:
                     new_text = ic_text.rstrip() + nl + nl.join(injections) + nl
                 cs.add_modify(ic_xml, new_text)

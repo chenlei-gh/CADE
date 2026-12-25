@@ -93,6 +93,13 @@ try:
         cmd_cpp = "\n".join(value for path, value in created.items() if path.endswith("CalculateVolume.cpp"))
         check("simple command uses dialogless template", "CATDialogState.h" in cmd_cpp and "CATPanelState" not in cmd_cpp)
         check("simple command omits dialog NLS keys", "CalculateVolumeDlg.Title" not in nls)
+        modified = result.get("changeset", {}).get("modified", {})
+        imk = "\n".join(value for path, value in modified.items() if path.endswith("TestModule.m/Imakefile.mk") or path.endswith("TestModule.m\\Imakefile.mk"))
+        check(
+            "existing LINK_WITH gets $(WIZARD_LINK_MODULES) wired",
+            "LINK_WITH = $(WIZARD_LINK_MODULES) System" in imk and "WIZARD_LINK_MODULES =" in imk,
+            imk[:160],
+        )
 
     run_case("simple executable command", test_simple_command)
 
@@ -143,6 +150,36 @@ try:
         check("public merge helper keeps modified files", len(target.modified) == 1)
 
     run_case("public changeset merge helper", test_merge_helper)
+
+    def test_single_line_identity_card():
+        ws_sl = Path(tempfile.mkdtemp(prefix="cade_phase2_sl_"))
+        try:
+            fw = ws_sl / "SingleFw.edu"
+            mod = fw / "SingleMod.m"
+            (fw / "IdentityCard").mkdir(parents=True)
+            (fw / "IdentityCard" / "IdentityCard.xml").write_text(
+                '<eduFramework name="SingleFw"><prerequisite name="System" access="Protected" /></eduFramework>\n',
+                encoding="utf-8",
+            )
+            (mod / "src").mkdir(parents=True)
+            (mod / "LocalInterfaces").mkdir(parents=True)
+            (mod / "Imakefile.mk").write_text("BUILT_OBJECT_TYPE=SHARED LIBRARY\nLINK_WITH=JS0GROUP\n", encoding="utf-8")
+            sl_ctx = ActionContext(ws_sl)
+            res = create_executable_command(sl_ctx, name="SlCmd", module="SingleMod.m", framework="SingleFw")
+            modified = res.get("changeset", {}).get("modified", {})
+            ic_new = "\n".join(v for p, v in modified.items() if p.endswith("IdentityCard.xml"))
+            open_pos = ic_new.find("<eduFramework")
+            vis_pos = ic_new.find('name="VisualizationBase"')
+            close_pos = ic_new.find("</eduFramework>")
+            check(
+                "single-line IdentityCard.xml inserts prereqs inside root element",
+                0 <= open_pos < vis_pos < close_pos,
+                ic_new[:200],
+            )
+        finally:
+            shutil.rmtree(ws_sl, ignore_errors=True)
+
+    run_case("single-line IdentityCard.xml insertion", test_single_line_identity_card)
 finally:
     shutil.rmtree(WORKSPACE, ignore_errors=True)
 
