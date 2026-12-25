@@ -155,9 +155,16 @@ def distill_build_gate(
 
     decision_counts = Counter(str(r.get("decision") or "UNKNOWN") for r in runs)
     skip_by_ws: Dict[str, Counter] = defaultdict(Counter)
+    last_ts_by_ws: Dict[Tuple[str, str], str] = {}
     for r in runs:
         ws = str(r.get("workspace") or "<unknown>")
-        skip_by_ws[ws][str(r.get("decision") or "UNKNOWN")] += 1
+        dec = str(r.get("decision") or "UNKNOWN")
+        skip_by_ws[ws][dec] += 1
+        ts = str(r.get("time") or "")
+        if ts:
+            prev = last_ts_by_ws.get((ws, dec))
+            if prev is None or ts > prev:
+                last_ts_by_ws[(ws, dec)] = ts
 
     bypass_hotspots: List[Dict[str, Any]] = []
     for ws, cnt in sorted(skip_by_ws.items()):
@@ -169,50 +176,92 @@ def distill_build_gate(
                 "skip_runs": skips,
                 "block_runs": blocks,
                 "total_runs": sum(cnt.values()),
+                "last_skip": last_ts_by_ws.get((ws, "SKIP"), ""),
+                "last_block": last_ts_by_ws.get((ws, "BLOCK"), ""),
                 "category": "gate_bypass_hotspot",
             })
 
-    grouped: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    grouped: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
     for f in findings:
         rule = str(f.get("rule") or "unknown")
         severity = str(f.get("severity") or "warning")
         symbol = str(f.get("symbol") or "").strip()
         msg = str(f.get("message") or "")
+        evidence = str(f.get("evidence") or "")
+        ts = str(f.get("time") or "")
         key_token = symbol if symbol else _normalize_message_template(msg)
-        key = (rule, severity, key_token)
+        # Keep method_index findings separate from header_map include findings
+        # even when older logs recorded both under rule="include".
+        primary_evidence = (
+            "method_index"
+            if (rule == "method" or evidence == "method_index" or "has no method" in msg)
+            else evidence
+        )
+        key = (rule, severity, primary_evidence, key_token)
         g = grouped.setdefault(key, {
             "rule": rule,
             "severity": severity,
             "symbol": symbol,
             "key_token": key_token,
+            "primary_evidence": primary_evidence,
             "count": 0,
             "decisions": Counter(),
             "evidence": Counter(),
             "workspaces": set(),
             "modules": set(),
+            "first_seen": ts,
+            "last_seen": ts,
             "sample_message": msg[:200],
         })
         g["count"] += 1
         g["decisions"][str(f.get("decision") or "UNKNOWN")] += 1
-        if f.get("evidence"):
-            g["evidence"][str(f["evidence"])] += 1
+        if evidence:
+            g["evidence"][evidence] += 1
         if f.get("workspace"):
             g["workspaces"].add(str(f["workspace"]))
         if f.get("module"):
             g["modules"].add(str(f["module"]))
+        if ts:
+            if not g["first_seen"] or ts < g["first_seen"]:
+                g["first_seen"] = ts
+            if not g["last_seen"] or ts > g["last_seen"]:
+                g["last_seen"] = ts
 
     candidates: List[Dict[str, Any]] = []
     for g in grouped.values():
         if g["count"] < min_occurrences:
             continue
+        is_method_finding = g["primary_evidence"] == "method_index"
+        is_own_header = (
+            g["rule"] == "include"
+            and "Missing #include for own header" in g["sample_message"]
+        )
         sdk_fw = None
-        if g["rule"] == "include" and g["symbol"] and header_lookup is not None:
+        if (
+            g["rule"] == "include"
+            and not is_method_finding
+            and not is_own_header
+            and g["symbol"]
+            and header_lookup is not None
+        ):
             try:
                 sdk_fw = header_lookup(g["symbol"])
             except Exception:
                 sdk_fw = None
 
-        if g["rule"] == "include" and g["symbol"]:
+        if is_method_finding:
+            category = "method_index_mismatch"
+            action = (
+                f"Review method-index findings on '{g['key_token']}' "
+                "(check inheritance resolution, receiver-type scoping, or real wrong-receiver call)."
+            )
+        elif is_own_header:
+            category = "own_header_missing_include"
+            action = (
+                f"Verify whether '{g['key_token']}' is a real own-header omission "
+                "or a local/header-file rule false positive."
+            )
+        elif g["rule"] == "include" and g["symbol"]:
             if sdk_fw:
                 category = "real_header_missing_link_or_prereq"
                 action = (
@@ -247,6 +296,8 @@ def distill_build_gate(
             "count": g["count"],
             "distinct_workspaces": len(g["workspaces"]),
             "distinct_modules": len(g["modules"]),
+            "first_seen": g["first_seen"],
+            "last_seen": g["last_seen"],
             "decisions": dict(g["decisions"]),
             "evidence": dict(g["evidence"]),
             "sample_message": g["sample_message"],
@@ -386,20 +437,29 @@ def format_markdown(report: Dict[str, Any]) -> str:
     if not g["candidates"]:
         lines.append("_No recurring patterns met min_occurrences._")
     else:
-        lines.append("| Count | Category | Rule | Symbol / Pattern | SDK Fw | Modules |")
-        lines.append("| --- | --- | --- | --- | --- | --- |")
+        lines.append("| Count | Category | Rule | Symbol / Pattern | SDK Fw | Modules | Last Seen |")
+        lines.append("| --- | --- | --- | --- | --- | --- | --- |")
         for c in g["candidates"]:
+            last_seen = str(c.get("last_seen") or "-")[:10]
             lines.append(
                 f"| {c['count']} | `{c['category']}` | `{c['rule']}` | "
                 f"`{c['key_token']}` | `{c.get('sdk_framework', '-')}` | "
-                f"{c['distinct_modules']} |"
+                f"{c['distinct_modules']} | `{last_seen}` |"
             )
     if g["bypass_hotspots"]:
         lines.extend(["", "## Gate Bypass Hotspots", ""])
         for h in g["bypass_hotspots"]:
+            last_skip = str(h.get("last_skip") or "")[:10]
+            last_block = str(h.get("last_block") or "")[:10]
+            tail = []
+            if last_skip:
+                tail.append(f"last SKIP {last_skip}")
+            if last_block:
+                tail.append(f"last BLOCK {last_block}")
+            tail_s = f", {'; '.join(tail)}" if tail else ""
             lines.append(
                 f"- `{h['workspace']}`: SKIP={h['skip_runs']}, BLOCK={h['block_runs']} "
-                f"(total={h['total_runs']})"
+                f"(total={h['total_runs']}{tail_s})"
             )
     k = report.get("kernel")
     if k and k.get("exists"):

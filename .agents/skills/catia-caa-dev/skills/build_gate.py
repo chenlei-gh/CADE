@@ -38,7 +38,7 @@ _SYMBOL_RE = re.compile(r"'([^']+)'")
 
 def _evidence_of(issue) -> str:
     """Which index backs this finding (fact, not conclusion)."""
-    if "has no method" in issue.message:
+    if issue.category == "method" or "has no method" in issue.message:
         return "method_index"
     if issue.category in ("include", "naming"):
         return "header_map"

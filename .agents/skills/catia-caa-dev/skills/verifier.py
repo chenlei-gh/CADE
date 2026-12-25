@@ -40,7 +40,7 @@ from utils import read_text_strict
 class CodeIssue:
     """A single issue found in generated code"""
     severity: str  # "error" | "warning" | "info"
-    category: str  # "macro" | "include" | "naming" | "dictionary" | "imakefile" | "nls" | "consistency"
+    category: str  # "macro" | "include" | "method" | "naming" | "dictionary" | "imakefile" | "nls" | "consistency"
     file: str
     line: int = 0
     message: str = ""
@@ -788,7 +788,7 @@ class CodeVerifier:
                 hint += f" Did you mean: {', '.join(sugg)}?"
             if owners:
                 hint += f" ({method} exists on: {', '.join(owners)})"
-            self._warn("include", str(path), 0,
+            self._warn("method", str(path), 0,
                        f"'{cat_type}' has no method '{method}' (receiver: {var}).{hint}",
                        "Verify against the SDK header — the method may belong to a "
                        "different interface (e.g. GetAllChildren is on CATIProduct/"

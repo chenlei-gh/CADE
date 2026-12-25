@@ -331,6 +331,60 @@ try:
            real_lookup("clipper.h") is None,
            f"got={real_lookup('clipper.h')}")
 
+    # Historical method_index warnings recorded under rule="include",
+    # new rule="method" findings, and own-header missing #include warnings.
+    extra_lines = [
+        {"time": "2026-12-10T10:00:00", "workspace": r"D:\Work\RealWS", "kind": "finding", "decision": "WARN", "rule": "include", "severity": "warning", "symbol": "CATDynBoolean", "module": "M1.m", "evidence": "method_index", "message": "'CATDynBoolean' has no method 'Run' (receiver: pOp)."},
+        {"time": "2026-12-11T10:00:00", "workspace": r"D:\Work\RealWS", "kind": "finding", "decision": "WARN", "rule": "include", "severity": "warning", "symbol": "CATDynBoolean", "module": "M2.m", "evidence": "method_index", "message": "'CATDynBoolean' has no method 'Run' (receiver: pOp)."},
+        {"time": "2026-12-18T10:00:00", "workspace": r"D:\Work\RealWS", "kind": "finding", "decision": "WARN", "rule": "include", "severity": "warning", "symbol": "CATDynBoolean", "module": "M1.m", "evidence": "method_index", "message": "'CATDynBoolean' has no method 'Run' (receiver: pOp)."},
+        {"time": "2026-12-23T10:00:00", "workspace": r"D:\Work\RealWS", "kind": "finding", "decision": "WARN", "rule": "method", "severity": "warning", "symbol": "CATTopPrism", "module": "M3.m", "evidence": "method_index", "message": "'CATTopPrism' has no method 'Foo' (receiver: pPrism)."},
+        {"time": "2026-12-23T11:00:00", "workspace": r"D:\Work\RealWS", "kind": "finding", "decision": "WARN", "rule": "method", "severity": "warning", "symbol": "CATTopPrism", "module": "M3.m", "evidence": "method_index", "message": "'CATTopPrism' has no method 'Foo' (receiver: pPrism)."},
+        {"time": "2026-12-23T12:00:00", "workspace": r"D:\Work\RealWS", "kind": "finding", "decision": "WARN", "rule": "method", "severity": "warning", "symbol": "CATTopPrism", "module": "M3.m", "evidence": "method_index", "message": "'CATTopPrism' has no method 'Foo' (receiver: pPrism)."},
+        {"time": "2026-12-15T10:00:00", "workspace": r"D:\Work\RealWS", "kind": "finding", "decision": "WARN", "rule": "include", "severity": "warning", "symbol": "OwnHdr.h", "module": "M1.m", "evidence": "header_map", "message": "Missing #include for own header 'OwnHdr.h'"},
+        {"time": "2026-12-16T10:00:00", "workspace": r"D:\Work\RealWS", "kind": "finding", "decision": "WARN", "rule": "include", "severity": "warning", "symbol": "OwnHdr.h", "module": "M1.m", "evidence": "header_map", "message": "Missing #include for own header 'OwnHdr.h'"},
+        {"time": "2026-12-17T10:00:00", "workspace": r"D:\Work\RealWS", "kind": "finding", "decision": "WARN", "rule": "include", "severity": "warning", "symbol": "OwnHdr.h", "module": "M1.m", "evidence": "header_map", "message": "Missing #include for own header 'OwnHdr.h'"},
+    ]
+    gate_log.write_text("\n".join(json.dumps(x) for x in gate_lines + extra_lines) + "\n", encoding="utf-8")
+    dist2 = distill_telemetry(
+        gate_log=gate_log,
+        kernel_log=kernel_log,
+        min_occurrences=3,
+        header_lookup=fake_lookup,
+        auto_load_header_map=False,
+    )
+    by_pair = {(c["rule"], c["symbol"], c["category"]): c for c in dist2["build_gate"]["candidates"]}
+    ck("separates historical method_index CATDynBoolean from header_map CATDynBoolean",
+       ("include", "CATDynBoolean", "method_index_mismatch") in by_pair
+       and ("include", "CATDynBoolean", "real_header_missing_link_or_prereq") in by_pair
+       and by_pair[("include", "CATDynBoolean", "method_index_mismatch")].get("sdk_framework") is None
+       and by_pair[("include", "CATDynBoolean", "method_index_mismatch")]["first_seen"] == "2026-12-10T10:00:00"
+       and by_pair[("include", "CATDynBoolean", "method_index_mismatch")]["last_seen"] == "2026-12-18T10:00:00",
+       f"keys={list(by_pair.keys())}")
+    ck("classifies rule=method as method_index_mismatch",
+       ("method", "CATTopPrism", "method_index_mismatch") in by_pair,
+       f"keys={list(by_pair.keys())}")
+    ck("classifies Missing #include for own header as own_header_missing_include",
+       ("include", "OwnHdr.h", "own_header_missing_include") in by_pair,
+       f"keys={list(by_pair.keys())}")
+    md2 = format_markdown(dist2)
+    ck("format_markdown includes Last Seen column and hotspot last SKIP date",
+       "Last Seen" in md2 and "2026-12-18" in md2 and "last SKIP 2026-12-22" in md2,
+       md2[:400])
+    ck("bypass_hotspot records last_skip and last_block",
+       dist2["build_gate"]["bypass_hotspots"][0]["last_skip"] == "2026-12-22T10:00:00"
+       and dist2["build_gate"]["bypass_hotspots"][0]["last_block"] == "2026-12-22T10:05:00")
+
+    # Verifier & build_gate contract check: wrong-receiver emits category="method"
+    # and _evidence_of maps it to "method_index".
+    from verifier import CodeVerifier
+    from build_gate import _evidence_of
+    _cv = CodeVerifier(SKILL)
+    _issues = _cv.verify_file("Bad.cpp", "void f(CATIContainer_var spCont) {\n  spCont->GetAllChildren();\n}\n")
+    _wrong = [i for i in _issues if "has no method" in i.message]
+    ck("CodeVerifier emits category='method' and build_gate maps to 'method_index'",
+       len(_wrong) == 1 and _wrong[0].category == "method" and _evidence_of(_wrong[0]) == "method_index",
+       f"wrong={[(i.category, i.message) for i in _wrong]}")
+
     # CLI --json test
     proc = subprocess.run(
         [
