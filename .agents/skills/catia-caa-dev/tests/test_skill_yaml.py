@@ -6,6 +6,7 @@ Verify that the YAML frontmatter in SKILL.md is syntactically valid.
 Catches issues like unquoted colons that break skill loading.
 """
 
+import sys
 import re
 from pathlib import Path
 
@@ -117,3 +118,4 @@ ck("has 'CAA command'", any("CAA command" in t for t in trigger_lines))
 print(f"\n{'='*60}")
 print(f"  Total: {passed}/{total} passed")
 print(f"{'='*60}")
+sys.exit(0 if total > 0 and passed == total else 1)

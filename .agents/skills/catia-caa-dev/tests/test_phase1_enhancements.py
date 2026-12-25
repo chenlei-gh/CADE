@@ -42,6 +42,7 @@ print("Phase 1 Enhancement Tests")
 print("=" * 80)
 
 ctx = ActionContext(WORKSPACE)
+failures = 0
 
 # ============================================================================
 # Test 1: Dependency Graph Creation
@@ -67,6 +68,7 @@ if snapshot.dependency_graph:
             )
 else:
     print("[FAIL] Dependency graph not created")
+    failures += 1
 
 # ============================================================================
 # Test 2: Get Dependencies
@@ -114,6 +116,7 @@ if commands:
             print("     (No dependents)")
     else:
         print(f"[FAIL] {result.get('message')}")
+        failures += 1
 else:
     print("[INFO] No commands found in workspace")
 
@@ -178,6 +181,7 @@ if result["status"] == "ok":
         print(f"       {line}")
 else:
     print(f"[FAIL] {result.get('message')}")
+    failures += 1
 
 # ============================================================================
 # Test 7: Validate Workspace
@@ -209,6 +213,7 @@ if result["status"] in ["ok", "warning"]:
             print(f"       - {sug}")
 else:
     print(f"[FAIL] Validation failed: {result.get('message')}")
+    failures += 1
 
 # ============================================================================
 # Test 8: Find Orphaned Files
@@ -229,6 +234,7 @@ if result["status"] == "ok":
             print(f"       - {f}")
 else:
     print(f"[FAIL] {result.get('message')}")
+    failures += 1
 
 # ============================================================================
 # Test 9: RelationType Enum
@@ -254,6 +260,7 @@ try:
         print(f"       - {t.name}: {t.value}")
 except Exception as e:
     print(f"[FAIL] RelationType enum error: {e}")
+    failures += 1
 
 # ============================================================================
 # Test 10: Manual Dependency Graph Operations
@@ -296,6 +303,7 @@ try:
 
 except Exception as e:
     print(f"[FAIL] Manual graph operations error: {e}")
+    failures += 1
     import traceback
 
     traceback.print_exc()
@@ -305,6 +313,10 @@ except Exception as e:
 # ============================================================================
 
 print("\n" + "=" * 80)
+shutil.rmtree(WORKSPACE, ignore_errors=True)
+if failures:
+    print(f"Phase 1 Enhancement Tests FAILED ({failures} failure(s))")
+    sys.exit(1)
 print("Phase 1 Enhancement Tests Complete")
 print("=" * 80)
 print("\nAll core Phase 1 features tested:")
@@ -320,4 +332,3 @@ print("  [OK] RelationType Enum")
 print("  [OK] Manual Graph Operations")
 print("\nPhase 1 implementation verified!")
 
-shutil.rmtree(WORKSPACE, ignore_errors=True)

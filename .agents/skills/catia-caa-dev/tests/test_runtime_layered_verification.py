@@ -405,7 +405,8 @@ with tempfile.TemporaryDirectory(prefix="cade_full_rt_") as tmp_dir:
          patch("run.identify_target_cnext", return_value=("PASS", 8888, {"identification_method": "mock_test"})), \
          patch("run.get_process_loaded_modules", return_value=mock_loaded), \
          patch("run.stop_catia"), \
-         patch("run.check_process_running", return_value=[]):
+         patch("run.check_process_running", return_value=[]), \
+         patch("run.time.sleep", return_value=None):
 
         mock_proc = mock_popen.return_value
         mock_proc.pid = 7777
@@ -451,7 +452,8 @@ with tempfile.TemporaryDirectory(prefix="cade_full_rt_") as tmp_dir:
          patch("run.identify_target_cnext", return_value=("PASS", 8888, {"identification_method": "mock_test"})), \
          patch("run.get_process_loaded_modules", return_value=mock_loaded), \
          patch("run.stop_catia"), \
-         patch("run.check_process_running", return_value=[]):
+         patch("run.check_process_running", return_value=[]), \
+         patch("run.time.sleep", return_value=None):
 
         mock_proc = mock_popen.return_value
         mock_proc.pid = 7777
@@ -481,7 +483,8 @@ with tempfile.TemporaryDirectory(prefix="cade_full_rt_") as tmp_dir:
     with patch("subprocess.Popen") as mock_popen, \
          patch("run.identify_target_cnext", side_effect=mock_poll_cnext), \
          patch("run.stop_catia"), \
-         patch("run.check_process_running", return_value=[]):
+         patch("run.check_process_running", return_value=[]), \
+         patch("run.time.sleep", return_value=None):
         mock_proc = mock_popen.return_value
         mock_proc.pid = 1111
         res_amb = start_catia_runtime(wait_for_exit=False)

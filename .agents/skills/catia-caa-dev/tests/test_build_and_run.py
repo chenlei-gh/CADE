@@ -401,3 +401,4 @@ if passed == total:
     print("\n  >>> All Build Time & Run Time commands working <<<")
 
 shutil.rmtree(WORKSPACE, ignore_errors=True)
+sys.exit(0 if total > 0 and passed == total else 1)

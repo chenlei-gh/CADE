@@ -32,6 +32,7 @@ test_workspace = Path(tempfile.mkdtemp(prefix="caa_test_"))
 print(f"\nTest workspace: {test_workspace}")
 
 ctx = ActionContext(str(test_workspace))
+failures = 0
 
 # ============================================================================
 # Test 1: BackupManager Import
@@ -48,6 +49,7 @@ try:
     print("[OK] BackupManager imported successfully")
 except ImportError as e:
     print(f"[FAIL] Import error: {e}")
+    failures += 1
 
 # ============================================================================
 # Test 2: Create Backup
@@ -80,6 +82,7 @@ try:
     )
 except Exception as e:
     print(f"[FAIL] Exception: {e}")
+    failures += 1
     import traceback
 
     traceback.print_exc()
@@ -102,6 +105,7 @@ try:
         print("[INFO] No backups found (expected if first test failed)")
 except Exception as e:
     print(f"[FAIL] Exception: {e}")
+    failures += 1
 
 # ============================================================================
 # Test 4: Rollback Operation
@@ -136,24 +140,29 @@ try:
             modified_file_ok = (test_workspace / "test.txt").exists()
             if new_file_after:
                 print(f"[FAIL] Created file not removed after rollback")
+                failures += 1
                 sys.exit(1)
             if not modified_file_ok:
                 print(f"[FAIL] Modified file not restored after rollback")
+                failures += 1
                 sys.exit(1)
             # Also verify content was restored
             if test_workspace / "test.txt":
                 restored_content = (test_workspace / "test.txt").read_text()
                 if restored_content != "original content":
                     print(f"[FAIL] Modified file content not restored: '{restored_content}'")
+                    failures += 1
                     sys.exit(1)
             print(f"     Verified: created file removed, modified file restored")
         else:
             print(f"[FAIL] Rollback failed: {result.get('message')}")
+            failures += 1
             sys.exit(1)
     else:
         print("[INFO] Skipping (no backups available)")
 except Exception as e:
     print(f"[FAIL] Exception: {e}")
+    failures += 1
     import traceback
 
     traceback.print_exc()
@@ -175,8 +184,10 @@ try:
             print(f"     Latest: {result['backups'][0]['backup_id']}")
     else:
         print(f"[FAIL] API call failed")
+        failures += 1
 except Exception as e:
     print(f"[FAIL] Exception: {e}")
+    failures += 1
 
 # ============================================================================
 # Test 6: rollback_operation API
@@ -213,8 +224,10 @@ try:
             print(f"     Test file deleted: No (unexpected)")
     else:
         print(f"[FAIL] Rollback API failed: {result.get('message')}")
+        failures += 1
 except Exception as e:
     print(f"[FAIL] Exception: {e}")
+    failures += 1
     import traceback
 
     traceback.print_exc()
@@ -249,8 +262,10 @@ try:
         print(f"     Backups after cleanup: {len(backups_after)}")
     else:
         print(f"[FAIL] Cleanup failed")
+        failures += 1
 except Exception as e:
     print(f"[FAIL] Exception: {e}")
+    failures += 1
     import traceback
 
     traceback.print_exc()
@@ -290,10 +305,13 @@ try:
             print("[OK] File restored to original content")
         else:
             print(f"[FAIL] File content: {mod_file.read_text()}")
+            failures += 1
     else:
         print(f"[FAIL] Rollback failed: {result.get('message')}")
+        failures += 1
 except Exception as e:
     print(f"[FAIL] Exception: {e}")
+    failures += 1
     import traceback
 
     traceback.print_exc()
@@ -317,8 +335,10 @@ try:
             )
     else:
         print(f"[FAIL] Should have returned error")
+        failures += 1
 except Exception as e:
     print(f"[FAIL] Exception: {e}")
+    failures += 1
 
 # ============================================================================
 # Test 10: Backup Manifest Integrity
@@ -360,10 +380,13 @@ try:
         else:
             missing = [f for f in required_fields if f not in manifest]
             print(f"[FAIL] Missing fields: {missing}")
+            failures += 1
     else:
         print(f"[FAIL] Manifest file not found")
+        failures += 1
 except Exception as e:
     print(f"[FAIL] Exception: {e}")
+    failures += 1
 
 # ============================================================================
 # Cleanup
@@ -394,4 +417,7 @@ print("  [OK] Cleanup Old Backups")
 print("  [OK] Backup with Modified Files")
 print("  [OK] Nonexistent Backup Rollback")
 print("  [OK] Backup Manifest Integrity")
+if failures:
+    print("Rollback tests FAILED:", failures)
+    sys.exit(1)
 print("\nRollback system verified!")

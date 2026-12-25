@@ -52,8 +52,8 @@ CADE 使用 **L1-L7 分层测试金字塔** + 集成/审计套件。
 |------|------|--------|------|
 | L1-1 Unit (49) | `test_full_integration.py` | 49 | 元模型、变更集、模板、分析器、原子操作 |
 | L1-2 Icons (14) | `test_icons.py` | 以套件标签为准 | 图标提供 |
-| L1-2 Decomposer | `test_decomposer.py` | 21 | 需求分解：决策→Playbook/Capability/依赖 |
-| L1-3 Token Audit | `test_token_audit.py` | 以套件标签为准 | Token 消耗审计 |
+| L0-8 Decomposer | `test_decomposer.py` | 21 | 需求分解：决策→Playbook/Capability/依赖 |
+| (manual) Token Audit | `test_token_audit.py` | — | 手动统计脚本（已合并至 `test_token_optimizer.py`，不入 master） |
 
 ### L2 — 功能模块集成
 

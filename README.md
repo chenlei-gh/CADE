@@ -168,8 +168,8 @@ Expected output includes your CATIA installation path, TCK environment, and work
 ### Step 6: Verify the Installation
 
 ```bash
-# Quick test suite (86 suites, ~150s, no CATIA needed)
-python .agents/skills/catia-caa-dev/tests/test_master.py --quick
+# Quick test suite (85 suites, ~55s with -j 4, no CATIA needed)
+python .agents/skills/catia-caa-dev/tests/test_master.py --quick -j 4
 
 # Static audit (cross-reference + deep audit, no CATIA needed)
 python scripts/static_audit.py
@@ -273,8 +273,14 @@ CADE maintains quality gates verified through automated test suites:
   - **Tier C**: Live CATIA start/stop lifecycle (`CNEXT`).
 
 ```bash
-# Fast suite (86 suites, skips live CATIA)
+# Fast suite (85 suites, skips live CATIA; add -j 4 for parallel safe suites)
 python .agents/skills/catia-caa-dev/tests/test_master.py --quick
+
+# Only suites impacted by current git changes
+python .agents/skills/catia-caa-dev/tests/test_master.py --quick --changed -j 4
+
+# Filter by label or script substring
+python .agents/skills/catia-caa-dev/tests/test_master.py --only verifier
 
 # Full regression (includes CATIA lifecycle)
 python .agents/skills/catia-caa-dev/tests/test_master.py
@@ -283,7 +289,7 @@ python .agents/skills/catia-caa-dev/tests/test_master.py
 python scripts/static_audit.py
 ```
 
-**Test baseline**: 87 suites (86 fast + 1 CATIA lifecycle).
+**Test baseline**: 86 suites (85 fast + 1 CATIA lifecycle).
 
 ---
 

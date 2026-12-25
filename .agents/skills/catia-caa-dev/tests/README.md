@@ -31,14 +31,15 @@
 | `test_full_integration.py` | L1-1 Unit (49) |
 | `test_icons.py` | L1-2 Icons (14) |
 | `test_feature_catalog_sync.py` | L1-3 Feature Catalog Sync |
-| `test_token_audit.py` | L1-4 Token Audit |
 | `test_osm_catalog_compile.py` | L1-5 OSM Catalog Compile |
 | `test_form_feature_developer.py` | L1-6 Form Feature Developer (Mode A) |
 | `test_tool_object_developer.py` | L1-7 Tool Object Developer (Mode B) |
 | `test_mount_selector.py` | L1-8 Mount Selector Facade |
 | `test_form_feature_verifier.py` | L1-9 Form Feature Verifier |
 | `test_mff_kernel_routing.py` | L1-10 MFF Kernel Routing |
-| `test_decomposer.py` | L1-2 Decomposer |
+| `test_decomposer.py` | L0-8 Decomposer |
+
+> 注：`test_token_audit.py` 为手动 Token 统计脚本，断言已合并进 `test_token_optimizer.py`，不再纳入 `test_master.py`。
 
 ### L2 — 功能模块集成
 

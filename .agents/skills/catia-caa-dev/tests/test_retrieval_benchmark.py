@@ -170,3 +170,4 @@ for k, v in timings.items():
 print(f"\n{'='*60}")
 print(f"  Total: {passed}/{total} passed")
 print(f"{'='*60}")
+sys.exit(0 if total > 0 and passed == total else 1)

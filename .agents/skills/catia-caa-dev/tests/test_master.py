@@ -2,16 +2,27 @@
 """
 CADE Test Suite — Master Runner
 ================================
-Organized by L1-L7 pyramid. Run with: python test_master.py
+Organized by L1-L7 pyramid.
+
+Examples:
+    python test_master.py                     # full serial run
+    python test_master.py --quick             # skip slow CATIA lifecycle tests
+    python test_master.py --quick -j 4        # parallelize safe suites, then serial-only
+    python test_master.py --only verifier     # filter by label or script substring
+    python test_master.py --changed           # run tests impacted by git changes
+    python test_master.py --changed --base origin/main
 """
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import importlib.util
+import os
+from pathlib import Path
 import subprocess
 import sys
 import time
-import os
-from pathlib import Path
 
 SKILL_ROOT = Path(__file__).parent.parent
+REPO_ROOT = SKILL_ROOT.parent.parent.parent
 sys.path.insert(0, str(SKILL_ROOT / "skills"))
 
 from utils import ensure_utf8_stdio  # noqa: E402
@@ -26,7 +37,6 @@ SUITES = {
     "L1-1 Unit (49)": "test_full_integration.py",
     "L1-2 Icons (14)": "test_icons.py",
     "L1-3 Feature Catalog Sync": "test_feature_catalog_sync.py",
-    "L1-4 Token Audit": "test_token_audit.py",
     "L1-5 OSM Catalog Compile": "test_osm_catalog_compile.py",
     "L1-6 Form Feature Developer (Mode A)": "test_form_feature_developer.py",
     "L1-7 Tool Object Developer (Mode B)": "test_tool_object_developer.py",
@@ -61,7 +71,7 @@ SUITES = {
     "L0-5 Code Verifier": "test_code_verifier.py",
     "L0-6 Token Status": "test_token_status.py",
     "L0-7 SKILL YAML": "test_skill_yaml.py",
-    "L1-2 Decomposer": "test_decomposer.py",
+    "L0-8 Decomposer": "test_decomposer.py",
     # ── Integration & Coordination ──
     "Int-1 Build & Run": "test_build_and_run.py",
     "Sys-1 CATIA Detection": "test_catia_detection.py",
@@ -141,12 +151,30 @@ SUITES = {
     "Workspace RIG": "test_workspace_rig.py",
     # ── Phase 2: ECRCL + cost-aware stopping + offline rule distillation ──
     "Phase 2 Convergence": "test_phase2_convergence.py",
-    }
+}
 
 SKIP_SLOW = {"Int-1 Build & Run"}  # Skips CATIA start/stop in quick mode
 
 # Suites that need a shared CNEXT instance (start once, stop after all)
 NEEDS_CNEXT = {"Int-1 Build & Run", "Full System", "Kernel Edges", "UI Scenario"}
+
+# Suites kept serial under -j > 1 because they touch CNEXT, global CACHE_DIR
+# globs, or shared runtime/cache environment variables.
+SERIAL_ONLY_SCRIPTS = {
+    "test_build_and_run.py",
+    "test_full_integration.py",
+    "test_full_regression.py",
+    "test_icons.py",
+    "test_invocation_telemetry.py",
+    "test_kernel_edge_cases.py",
+    "test_kernel_routing.py",
+    "test_mcp_execute_plan.py",
+    "test_p54_boundary_exposure.py",
+    "test_production_regressions.py",
+    "test_skill_ai_coordination.py",
+    "test_system_health.py",
+    "test_ui_scenario.py",
+}
 
 VERIFY_STRINGS = {
     "test_full_integration.py": "ALL TESTS PASSED",
@@ -158,13 +186,12 @@ VERIFY_STRINGS = {
     "test_mount_selector.py": "Mount Selector Facade: 6/6 tests passed.",
     "test_form_feature_verifier.py": "Form Feature Verifier: 15/15 tests passed.",
     "test_mff_kernel_routing.py": "MFF Kernel Routing: 8/8 tests passed.",
-    "test_token_audit.py": "",
     "test_phase1_enhancements.py": "Phase 1 Enhancement Tests Complete",
     "test_phase2_intents.py": "Intent Layer implementation verified",
-    "test_phase3_rollback.py": "Rollback system verified",
+    "test_phase3_rollback.py": "Rollback system verified!",
     "test_byte_identical_rollback.py": "ALL BYTE-IDENTICAL ROLLBACK TESTS PASSED",
     "test_phase4_enhanced.py": "Phase 4 enhancements verified",
-    "test_diagnostics.py": "100%",
+    "test_diagnostics.py": "(100%)",
     "test_fixplan_executor.py": "100%",
     "test_refactor.py": "100%",
     "test_production_regressions.py": "All production regression tests passed",
@@ -218,13 +245,154 @@ VERIFY_STRINGS = {
     "test_text_encoding.py": "passed",
     "test_workspace_rig.py": "WORKSPACE RIG TESTS:",
     "test_phase2_convergence.py": "PHASE 2 CONVERGENCE TESTS:",
+}
+
+
+def _collect_changed_files(base: str | None = None) -> list[str] | None:
+    """Return repository-relative changed paths, or None if git fails."""
+    changed: set[str] = set()
+    cmds = []
+    if base:
+        cmds.append(["git", "--no-pager", "diff", "--name-only", f"{base}...HEAD"])
+    cmds.extend([
+        ["git", "--no-pager", "diff", "--name-only", "HEAD"],
+        ["git", "--no-pager", "diff", "--cached", "--name-only"],
+        ["git", "--no-pager", "ls-files", "--others", "--exclude-standard"],
+    ])
+    for cmd in cmds:
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+        except Exception:
+            return None
+        if proc.returncode != 0:
+            return None
+        for line in proc.stdout.splitlines():
+            line = line.strip()
+            if line:
+                changed.add(line)
+    return sorted(changed)
+
+
+def _select_changed_scripts(base: str | None = None) -> tuple[set[str] | None, str]:
+    """Use scripts/static_audit.py:find_impacted_tests to select suite scripts."""
+    changed = _collect_changed_files(base=base)
+    if changed is None:
+        return None, "git diff unavailable — falling back to full suite"
+    if not changed:
+        return set(), "no changed files detected"
+
+    sa_path = REPO_ROOT / "scripts" / "static_audit.py"
+    if not sa_path.is_file():
+        return None, "scripts/static_audit.py not found — falling back to full suite"
+
+    try:
+        spec = importlib.util.spec_from_file_location("cade_static_audit", str(sa_path))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        impact = mod.find_impacted_tests(changed, tests_dir=SKILL_ROOT / "tests")
+    except Exception as exc:
+        return None, f"find_impacted_tests failed ({exc}) — falling back to full suite"
+
+    selected = {
+        Path(rel).name for rel in impact.get("impacted_tests", [])
+    }
+    return selected, f"{len(changed)} changed file(s) -> {len(selected)} impacted test(s)"
+
+
+def _run_one_suite(label: str, script: str, quick: bool, child_env: dict) -> dict:
+    script_path = SKILL_ROOT / "tests" / script
+    t0 = time.time()
+    command = [sys.executable, str(script_path)]
+    if quick and script in {"test_full_regression.py", "test_ai_integration.py"}:
+        command.append("--quick")
+
+    try:
+        r = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+            env=child_env,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "label": label,
+            "script": script,
+            "status": "TIMEOUT",
+            "ok": False,
+            "elapsed": time.time() - t0,
+            "detail": "exceeded 300s timeout",
+        }
+
+    elapsed = time.time() - t0
+    check_str = VERIFY_STRINGS.get(script, "")
+    if r.returncode != 0:
+        ok = False
+        detail = (r.stderr or r.stdout)[-160:].replace("\n", " ")[:120]
+    elif check_str and check_str not in r.stdout:
+        ok = False
+        detail = f"missing verify marker {check_str!r}"
+    else:
+        ok = True
+        detail = ""
+
+    return {
+        "label": label,
+        "script": script,
+        "status": "PASS" if ok else "FAIL",
+        "ok": ok,
+        "elapsed": elapsed,
+        "detail": detail,
     }
 
 
-def run(quick: bool = False):
-    passed = 0
-    failed = 0
-    total_time = 0
+def _filter_suites(
+    quick: bool,
+    only: list[str] | None,
+    changed_scripts: set[str] | None,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    patterns = []
+    if only:
+        for item in only:
+            for part in item.split(","):
+                p = part.strip().lower()
+                if p:
+                    patterns.append(p)
+
+    selected = []
+    skipped = []
+    for label, script in SUITES.items():
+        if quick and label in SKIP_SLOW:
+            skipped.append((label, "quick mode"))
+            continue
+        if changed_scripts is not None and script not in changed_scripts:
+            continue
+        if patterns:
+            haystack = f"{label} {script}".lower()
+            if not any(p in haystack for p in patterns):
+                continue
+        selected.append((label, script))
+    return selected, skipped
+
+
+def run(
+    quick: bool = False,
+    jobs: int = 1,
+    only: list[str] | None = None,
+    changed: bool = False,
+    base: str | None = None,
+):
+    wall_t0 = time.time()
     cnext_started = False
 
     # Child test scripts print unicode (CJK, em-dash, status glyphs). On a GBK
@@ -236,82 +404,96 @@ def run(quick: bool = False):
     child_env["PYTHONIOENCODING"] = "utf-8"
     child_env["CADE_MASTER_RUNNER"] = "1"
 
+    changed_scripts: set[str] | None = None
+    changed_note = ""
+    if changed:
+        changed_scripts, changed_note = _select_changed_scripts(base=base)
+
+    selected, skipped = _filter_suites(quick=quick, only=only, changed_scripts=changed_scripts)
+    jobs = max(1, int(jobs))
+
     print("=" * 70)
     print("  CADE Test Suite — Master Runner")
     print(f"  Python {sys.version.split()[0]} | {time.strftime('%Y-%m-%d %H:%M')}")
-    print(f"  Mode: {'QUICK (skip slow)' if quick else 'FULL'}")
+    mode_parts = ["QUICK (skip slow)" if quick else "FULL"]
+    if jobs > 1:
+        mode_parts.append(f"jobs={jobs}")
+    if changed:
+        mode_parts.append("changed")
+    if only:
+        mode_parts.append(f"only={','.join(only)}")
+    print(f"  Mode: {' | '.join(mode_parts)}")
+    if changed_note:
+        print(f"  Selection: {changed_note}")
     print("=" * 70)
 
-    for label, script in SUITES.items():
-        script_path = SKILL_ROOT / "tests" / script
+    for label, reason in skipped:
+        print(f"\n  [SKIP] {label:<30s} ({reason})")
 
-        if quick and label in SKIP_SLOW:
-            print(f"\n  [SKIP] {label:<30s} (quick mode)")
-            continue
+    if not selected:
+        print("\n  No matching suites to run.")
+        return True
 
-        print(f"\n  [{label}]", end="", flush=True)
+    results: dict[str, dict] = {}
+    parallel_batch: list[tuple[str, str]] = []
+    serial_batch: list[tuple[str, str]] = []
+    if jobs > 1:
+        for item in selected:
+            label, script = item
+            if label in NEEDS_CNEXT or script in SERIAL_ONLY_SCRIPTS:
+                serial_batch.append(item)
+            else:
+                parallel_batch.append(item)
+    else:
+        serial_batch = list(selected)
 
-        # Shared CNEXT: start once before first CNEXT-dependent suite.
-        # Only ever start into an empty slot. start_catia_runtime() stops any
-        # CNEXT it finds, so calling it while the user has a session open would
-        # close that session (and its unsaved work) just to run tests. Skip the
-        # pre-start instead: the suites in NEEDS_CNEXT tolerate a missing
-        # instance, and the one that really drives CATIA (test_build_and_run)
-        # manages its own lifecycle and is only reached with
-        # --allow-catia-lifecycle.
-        if not cnext_started and label in NEEDS_CNEXT and not quick:
-            try:
-                sys.path.insert(0, str(SKILL_ROOT / "skills"))
-                from run import check_process_running, start_catia_runtime
-                if check_process_running("CNEXT.exe"):
-                    print("\n  [INFO] CATIA already running — not pre-starting a "
-                          "shared instance (would close the existing session)")
+    if parallel_batch:
+        print(f"\n  [Parallel phase: {len(parallel_batch)} suite(s), workers={jobs}]")
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            futs = {
+                pool.submit(_run_one_suite, label, script, quick, child_env): (label, script)
+                for label, script in parallel_batch
+            }
+            for fut in as_completed(futs):
+                res = fut.result()
+                results[res["label"]] = res
+                if res["ok"]:
+                    print(f"  [{res['label']}] PASS ({res['elapsed']:.1f}s)", flush=True)
+                elif res["status"] == "TIMEOUT":
+                    print(f"  [{res['label']}] TIMEOUT", flush=True)
                 else:
-                    r = start_catia_runtime()
-                    if r.get("status") in ("started", "launching"):
-                        cnext_started = True
-            except Exception:
-                pass
+                    print(f"  [{res['label']}] FAIL ({res['elapsed']:.1f}s) — {res['detail']}", flush=True)
 
-        t0 = time.time()
-        command = [sys.executable, str(script_path)]
-        if quick and script in {"test_full_regression.py", "test_ai_integration.py"}:
-            command.append("--quick")
+    if serial_batch:
+        if parallel_batch:
+            print(f"\n  [Serial phase: {len(serial_batch)} suite(s)]")
+        for label, script in serial_batch:
+            print(f"\n  [{label}]", end="", flush=True)
 
-        try:
-            r = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=300,
-                env=child_env,
-            )
-        except subprocess.TimeoutExpired:
-            print(f" TIMEOUT")
-            failed += 1
-            continue
+            # Shared CNEXT: start once before first CNEXT-dependent suite.
+            # Only ever start into an empty slot so we never close a user session.
+            if not cnext_started and label in NEEDS_CNEXT and not quick:
+                try:
+                    sys.path.insert(0, str(SKILL_ROOT / "skills"))
+                    from run import check_process_running, start_catia_runtime
+                    if check_process_running("CNEXT.exe"):
+                        print("\n  [INFO] CATIA already running — not pre-starting a "
+                              "shared instance (would close the existing session)")
+                    else:
+                        r = start_catia_runtime()
+                        if r.get("status") in ("started", "launching"):
+                            cnext_started = True
+                except Exception:
+                    pass
 
-        t1 = time.time()
-        total_time += t1 - t0
-
-        check_str = VERIFY_STRINGS.get(script, "")
-        # P3-003 fix: require both returncode==0 AND expected output
-        if r.returncode != 0:
-            ok = False
-        elif check_str:
-            ok = check_str in r.stdout
-        else:
-            ok = True  # No verify string + exit 0 = pass
-
-        if ok:
-            passed += 1
-            print(f" PASS ({t1 - t0:.1f}s)")
-        else:
-            failed += 1
-            tail = (r.stderr or r.stdout)[-120:].replace("\n", " ")[:100]
-            print(f" FAIL ({t1 - t0:.1f}s) — {tail}")
+            res = _run_one_suite(label, script, quick, child_env)
+            results[label] = res
+            if res["ok"]:
+                print(f" PASS ({res['elapsed']:.1f}s)")
+            elif res["status"] == "TIMEOUT":
+                print(" TIMEOUT")
+            else:
+                print(f" FAIL ({res['elapsed']:.1f}s) — {res['detail']}")
 
     # Stop shared CNEXT if started
     if cnext_started:
@@ -321,11 +503,33 @@ def run(quick: bool = False):
         except Exception:
             pass
 
-    # Summary
+    ordered_results = [results[label] for label, _ in selected if label in results]
+    passed = sum(1 for r in ordered_results if r["ok"])
+    failed_items = [r for r in ordered_results if not r["ok"]]
+    failed = len(failed_items)
     total = passed + failed
+    sum_time = sum(r["elapsed"] for r in ordered_results)
+    wall_time = time.time() - wall_t0
+
+    # Summary
     print("\n" + "=" * 70)
     print(f"  RESULT: {passed}/{total} suites ({passed / total * 100:.0f}%)")
-    print(f"  Time:   {total_time:.0f}s")
+    if jobs > 1:
+        print(f"  Time:   wall {wall_time:.1f}s (suite sum {sum_time:.1f}s)")
+    else:
+        print(f"  Time:   {wall_time:.1f}s")
+
+    # Slowest Top-10
+    top_n = sorted(ordered_results, key=lambda r: r["elapsed"], reverse=True)[:10]
+    if top_n:
+        print("  Slowest:")
+        for r in top_n:
+            print(f"    {r['elapsed']:6.1f}s  {r['label']} ({r['script']})")
+
+    if failed_items:
+        print("  Failed:")
+        for r in failed_items:
+            print(f"    - {r['label']} ({r['script']}): {r['status']} — {r['detail']}")
     print("=" * 70)
 
     if failed == 0:
@@ -343,7 +547,29 @@ if __name__ == "__main__":
     parser.add_argument(
         "--quick", action="store_true", help="Skip slow tests (CATIA start/stop)"
     )
+    parser.add_argument(
+        "-j", "--jobs", type=int, default=1,
+        help="Parallel worker count for safe suites (default: 1)",
+    )
+    parser.add_argument(
+        "--only", action="append", default=None,
+        help="Run only suites matching substring (label or script; repeatable/comma-separated)",
+    )
+    parser.add_argument(
+        "--changed", action="store_true",
+        help="Select suites impacted by git changes via scripts/static_audit.py",
+    )
+    parser.add_argument(
+        "--base", default=None,
+        help="Optional git ref for --changed (diffs <base>...HEAD plus working tree)",
+    )
     args = parser.parse_args()
 
-    ok = run(quick=args.quick)
+    ok = run(
+        quick=args.quick,
+        jobs=args.jobs,
+        only=args.only,
+        changed=args.changed,
+        base=args.base,
+    )
     sys.exit(0 if ok else 1)

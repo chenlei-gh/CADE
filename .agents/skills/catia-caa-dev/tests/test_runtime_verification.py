@@ -114,7 +114,8 @@ class TestRuntimeVerification(unittest.TestCase):
         with patch("subprocess.Popen", return_value=mock_popen), \
              patch("run.check_process_running", return_value=[]), \
              patch("run.get_processes_snapshot_win32", mock_snapshot), \
-             patch("run.get_process_creation_time_win32", mock_ctime):
+             patch("run.get_process_creation_time_win32", mock_ctime), \
+             patch("time.sleep", return_value=None):
             res = start_catia_runtime(
                 workspace_path=self.workspace,
                 wait_for_exit=False,
@@ -157,7 +158,8 @@ class TestRuntimeVerification(unittest.TestCase):
         with patch("subprocess.Popen", return_value=mock_popen), \
              patch("run.check_process_running", return_value=[]), \
              patch("run.get_processes_snapshot_win32", mock_snapshot), \
-             patch("run.get_process_creation_time_win32", mock_ctime):
+             patch("run.get_process_creation_time_win32", mock_ctime), \
+             patch("time.sleep", return_value=None):
             res = start_catia_runtime(
                 workspace_path=self.workspace,
                 wait_for_exit=False,
