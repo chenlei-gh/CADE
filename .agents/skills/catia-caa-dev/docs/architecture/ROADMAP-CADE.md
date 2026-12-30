@@ -62,13 +62,11 @@
 
 **验收记录（2026-12-30）**：`test_capability_contract.py` `CAPABILITY CONTRACT OK`、`test_cross_reference.py` **396/396 (100.0%)**（已同步更新 `README.md` 与 `README.zh-CN.md` 计数为 89/88）、`test_master.py --tier T0` **8/8 (100%)**、`test_master.py --quick -j 4` **88/88 executed (100%), 1 skipped**（wall 37.9s，suite sum 99.3s）。**未覆盖项**：真实在线模型 API Token 计费尚未在固定模型快照下实测；暂不全面重写 Kernel，不引入大型向量库、模型训练或自建网关。
 
-## 第五期：实证校准与模板实编译（待确认排期）
+## 第五期：实证校准与模板实编译
 
-以下为当前文档中真实遗留、且**不阻塞 `v1.2.0`** 的 3 项实证验证缺口（实施涉及新建隔离工程或外部计费，需确认后执行）：
-
-- [ ] **机械特征模板 E3 实编译**（来源：`ROADMAP-MECHANICAL-FORM-FEATURE.md:286`）：为 `form_feature_developer` / `tool_object_developer` 生成一组隔离原型工程，通过 `skills/build.py` 走真实 B28 `mkmk` 全量编译并记录结果。
-- [ ] **`ObjectSpecsModelerUUID.lib` 依赖必要性验证**（来源：`ab_package_generator_design.md:506`）：在隔离测试工程中实测移除该库是否影响链接与运行，据证据决定保留或精简。
-- [ ] **固定在线模型快照 API Token 实测**：在固定模型与相同任务集下采集真实输入/输出 Token 与端到端调用次数，校准 `tools/bench_task_cost.py` 的离线估算口径（`~3.5 B/token`）。
+- [x] **机械特征模板 E3 实编译**（来源：`ROADMAP-MECHANICAL-FORM-FEATURE.md:286`，2026-12-30）：在隔离临时工作区（已清理，未触碰 `FSWorkspaces`）使用 `form_feature_developer`、`tool_object_developer` 与 `compose_package_in_memory(..., generate_host=True)` 生成 A/B 及三 Module 联合包，经 `skills/build.py` 走真实 B28 `mkmk` + `CATfct` 全量编译通过（`P5FormFeatMod.dll` `57,856` B、`P5ToolObjMod.dll` `27,136` B、`P5PkgHostMod.dll` `81,408` B，共 4 份 `.CATfct` 全部生成；非阻塞提示：code page 936 下存在 `C4819` 警告）。
+- [x] **`ObjectSpecsModelerUUID.lib` 依赖必要性验证（E3 层）**（来源：`ab_package_generator_design.md:506`，2026-12-30）：在隔离临时工作区从 A/B/Host 三个 `Imakefile.mk` 移除 `ObjectSpecsModelerUUID` 并清空 `Objects`/`bin`/`lib` 后经 B28 `build.py` 全量重编重链均通过，三 DLL 大小逐字节不变（`57,856` / `27,136` / `81,408` B），`.mkdata.mk` 确认 `UUID_IN_MKDATA=False`。因未在 stripped 构建上复测 E4/C1~C3 运行时加载，模板默认清单暂保留。
+- [ ] **固定在线模型快照 API Token 实测**：当前会话无外部计费 API 入口（不读取也不外传 Zed 配置中的密钥），需外部提供固定模型快照的真实 API usage 日志或账单数据，以校准 `tools/bench_task_cost.py` 的离线估算口径（`~3.5 B/token`）。
 
 注：业务侧 `FSWorkspaces/ToolsData/auto_rename_sidecar/sidecar_config.json` 属业务 manifest 排除配置，不纳入 CADE 默认排除规则。
 

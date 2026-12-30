@@ -503,7 +503,7 @@ Host 没有 Catalog。`validate_catalogs` 收到 Host catalog 必须继续拒绝
 | Host 命令可创建 A、B 并挂载到同一 CATPart | 已证实 | `EntryPkg` 的 `C1_coexist` PASS：A=1、B=1，父节点正确 |
 | element 模式下 B 可经 `MechanicalSet` 容器挂到 Part 层 | 已证实 | `ElemPkg` 的 `C1_coexist` PASS；`C3_path_b` 深度 3（Part → 容器 → B），`tool_type="element"` |
 | `tool_type` 改动不使 set 模式回归 | 已证实 | 重新渲染的 set 模式 14 个 Host 文件与改动前逐字相同；4 个 set 基线包重跑仍 11/11 PASS |
-| `ObjectSpecsModelerUUID.lib` 是必要依赖 | 待验证 | 静态库留在链接行不等于 `.obj` 被拉入 |
+| `ObjectSpecsModelerUUID.lib` 是必要依赖 | E3 编译/链接**非必需**（E4 运行时待复测） | 2026-12-30 在隔离临时工作区移除 A/B/Host 三个 `Imakefile.mk` 的 `ObjectSpecsModelerUUID` 并清空 `Objects`/`bin`/`lib` 后经 B28 `build.py` 重编重链均通过，三 DLL 大小逐字节一致（`57,856` / `27,136` / `81,408` B）；因未复测 stripped 构建的 E4/C1~C3 运行时加载，暂保留模板默认清单 |
 | 合并 DICO 能让 `QueryInterface` 加载 A、B DLL | 已证实（间接） | `EntryPkg` 的 A/B 均实例化成功；未单独隔离验证每条 DICO 记录 |
 | 保存、重开、修改、删除隔离 | 已证实 | `EntryPkg` 的 C2×2 与 C3×8 在 R28 实机 PASS；删除 A、删除 B 使用独立副本 |
 | 观察命令只读、不写 verdict | 已证实 | `PackageObserveCmd` 仅读取规格树；PASS/FAIL 由 `package_c2_evidence.py` 结合宏 trace 判定 |

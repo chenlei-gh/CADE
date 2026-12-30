@@ -283,7 +283,11 @@ flowchart LR
 
 **Phase 3 验收状态（诚实边界）**：
 * 生成与格式校验：A/B 模板、`.edu` 框架布局、`<fw>.edu.dico`、`CNext/resources/graphic/<cat>.osm`、B28 OSM 语法及 `LINK_WITH` 静态验证已通过单测实测（`test_form_feature_developer.py` 8/8、`test_tool_object_developer.py` 6/6、`test_mount_selector.py` 5/5、`test_mff_kernel_routing.py` 7/7、`check_capabilities.py` 0 PHANTOM）。
-* **待补充实机验证（E3 模板产物端到端编译）**：已在独立 `.osm` 编译测试与既有工程验证 `mkmk` / `CATfct` 链路，但由 `form_feature_developer` 与 `tool_object_developer` 新生成的一组隔离原型工程尚未全量喂给真实 `mkmk` 编译（需连接 B28 工具链工作区实测后升级为 E3 实测）。
+* **已补充实机验证（2026-12-30，E3 模板产物隔离全量编译通过）**：在隔离临时工作区（`cade_p5_e3_ws` 与 `cade_p5_pkg_ws`，用完已删，未触碰 `FSWorkspaces`）使用正式生成器与 `skills/build.py` 走真实 B28 `mkmk` + `CATfct` 编译：
+  * A 类 `form_feature_developer`（`P5FormFeatFw.edu/P5FormFeatMod.m`）：`P5FormFeatMod.dll`（`57,856` B）与 `P5FormFeatCat.CATfct`（`9,280` B）编译链接通过；
+  * B 类 `tool_object_developer`（`P5ToolObjFw.edu/P5ToolObjMod.m`）：`P5ToolObjMod.dll`（`27,136` B）与 `P5ToolObjCat.CATfct`（`9,192` B）编译链接通过；
+  * 三 Module 联合包 `compose_package_in_memory(..., generate_host=True)`（`P5PkgFw.edu`）：`P5PkgAMod.dll`（`57,856` B）、`P5PkgBMod.dll`（`27,136` B）、`P5PkgHostMod.dll`（`81,408` B）与两份 `.CATfct` 均编译链接通过。
+  * **非阻塞提示**：生成文件在 code page 936 下出现 MSVC `warning C4819`（如 `P5TestFeatProperties.h/.cpp`）。本次升级仅针对 **E3 编译/链接**，不代表新生成模块已完成 E4/E5 运行时实测。
 
 ---
 
