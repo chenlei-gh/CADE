@@ -33,7 +33,7 @@
 
 - [x] **P2-1 拆分 Kernel 职责**：提取纯 stdlib 的 `skills/kernel_policy.py`（策略枚举、数据类、`POLICIES`、`compute_plan_digest`、`ALLOWED_BUILD_OPTIONS` 及 `_normalize_action_outcome`/`_action_kernel_dict`）与 `skills/kernel_build_run.py`（原 559 行 `_handle_build_run`）。`skills/kernel.py` 原位重导出保持 100% 向后兼容，`_handle_build_run` 改为薄委托；`kernel.py` 从 5,225 行降至 4,483 行（净减 742 行，-14.2%）。同步在 `docs/references/SKILL_DETAILS.md` 登记两个新模块。`test_capability_contract.py` 新增重导出身份一致断言。
 - [x] **P2-2 让能力声明参与执行**：在 `tools/check_capabilities.py` 的 `CONTRACT_FIELDS` 新增 `side_effect`、`preview_supported`、`rollback` 并在 `check_contract_schema()` 中加入值域与冲突校验（拒绝 `read_only + backup/changeset`、`external_sync + changeset`）。在 [能力注册表](../../capabilities.yaml) 为 8 个核心能力补齐这 3 个字段（`agent_workspace_sync`、`build_workspace`、`runtime_publish`、`create_runtime_view`、`analyze_workspace`、`diagnose_workspace`、`edit_logic`、`run_catia`）并细化 `edit_logic.note`。`test_capability_contract.py` 新增 6 条非法/冲突负例与 4 条合法正例单元测试。
-- [x] **P2-3 统一逻辑编辑入口**：对齐根目录 `AGENTS.md` 第 5 节第 2 条（替换已过时的“待补”措辞），明确 `edit_logic` 已登记进 `capabilities.yaml`（32 个能力），CLI 统一为 `python <SKILL_ROOT>/skills/cade.py edit-logic ...`，MCP 仍保持 `develop`/`analyze`/`repair`，并区分传 `--content-file`（受控写入）与不传（事后登记 `registered`、`written=False`）。备注：`capabilities.yaml` 中 `run_catia` 的 triggers 仍含「查看CATIA / 查看一下」，按最小改动原则未删除，留待后续路由复核。
+- [x] **P2-3 统一逻辑编辑入口**：对齐根目录 `AGENTS.md` 第 5 节第 2 条（替换已过时的“待补”措辞），明确 `edit_logic` 已登记进 `capabilities.yaml`（32 个能力），CLI 统一为 `python <SKILL_ROOT>/skills/cade.py edit-logic ...`，MCP 仍保持 `develop`/`analyze`/`repair`，并区分传 `--content-file`（受控写入）与不传（事后登记 `registered`、`written=False`）。备注：已于后续收窄复核中移除过宽的 `查看一下`（见第四期）。
 - [x] **P2-4 按任务衡量成本**：新增只读离线基准工具 `tools/bench_task_cost.py`（临时工作区，输出字节估算 `~3.5 B/token`，**非**实测 API Token）。拆分前后对照（5/5 任务全部 `ok`，输出字节完全一致 `642 B`）：
   - 拆分前：`[COLD] 5/5 ok | 70.14 ms | 642 B | ~184 est_tok`；`[WARM] 5/5 ok | 2.55 ms | 642 B | ~184 est_tok`
   - 拆分后：`[COLD] 5/5 ok | 63.19 ms | 642 B | ~184 est_tok`；`[WARM] 5/5 ok | 2.36 ms | 642 B | ~184 est_tok`
@@ -56,7 +56,7 @@
 - [x] **回放真实需求**：新增声明式脱敏故障回放套件 `tests/test_phase4_replay.py`（5 个案例 `RPL-01`~`RPL-05`），覆盖输入、预期路由、副作用约束与失败判据，并已注册进 `test_master.py`（5/5 OK，0.399s）。
 - [x] **测试分层**：在 `tests/test_master.py` 新增轻量 `--tier`（`T0`/`T1`/`T2`/`T3`）过滤与分层统计汇总：`T0:8` 静态契约（实测 `--tier T0` 8/8 OK，4.7s，81 skipped）、`T1:64` 隔离单元与故障注入、`T2:13` 临时工作区集成、`T3:4` 真实 CATIA 与交付验证（quick 模式下 3 run / 1 skip）。原有 `SERIAL_ONLY_SCRIPTS` 串行隔离保持不变。
 - [x] **持续度量**：复用 `tools/bench_task_cost.py` 采集当前基准（离线只读，字节估算 `~3.5 B/token`，**非**实测 API Token）：`[COLD] 5/5 ok | 64.41 ms | 642 B | ~184 est_tok`、`[WARM] 5/5 ok | 2.69 ms | 642 B | ~184 est_tok`（与第二期拆分后 COLD 63.19 ms / WARM 2.36 ms 基本持平，字节数完全一致）。
-- [x] **按证据清理冗余（只读核查）**：`test_capability_contract.py` 核查 0 `PHANTOM`；低频不等同死代码，本轮未擅自删除功能模块。备注：`capabilities.yaml` 中 `run_catia` 的 triggers 仍保留「查看CATIA / 查看一下」，留待用户单独拍板是否收窄。
+- [x] **按证据清理冗余（已复核收窄）**：`test_capability_contract.py` 核查 0 `PHANTOM`；低频不等同死代码，未删功能模块。已复核 `run_catia` triggers：移除零引用且过宽的 `查看一下`（同步从 `capabilities.yaml` 与 `SKILL.md` 移除）；保留 `查看CATIA`（`analyze` 下已受 R03 只读保护且 `develop` 支持 `preview=True`，并被 `test_phase1_reliability.py` R03 与 `test_phase4_replay.py` RPL-01 显式回归）。
 
 **验收记录（2026-12-30）**：`test_capability_contract.py` `CAPABILITY CONTRACT OK`、`test_cross_reference.py` **396/396 (100.0%)**（已同步更新 `README.md` 与 `README.zh-CN.md` 计数为 89/88）、`test_master.py --tier T0` **8/8 (100%)**、`test_master.py --quick -j 4` **88/88 executed (100%), 1 skipped**（wall 37.9s，suite sum 99.3s）。**未覆盖项**：真实在线模型 API Token 计费尚未在固定模型快照下实测；暂不全面重写 Kernel，不引入大型向量库、模型训练或自建网关。
 

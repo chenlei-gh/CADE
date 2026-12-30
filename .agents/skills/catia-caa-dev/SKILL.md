@@ -107,7 +107,6 @@ triggers:
   - 启动软件
   - 打开软件
   - 查看CATIA
-  - 查看一下
   - 查CATIA状态
   - 检查CATIA
   - 停止CATIA
