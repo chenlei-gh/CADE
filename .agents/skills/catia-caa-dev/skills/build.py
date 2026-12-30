@@ -2058,6 +2058,198 @@ def _extract_toolchain_flags(mkmk_output: str) -> Dict[str, Any]:
     }
 
 
+_MKDATA_FLAG_KEYS = ("LOCAL_CCFLAGS", "LOCAL_POST_CCFLAGS", "OS_FLAGS")
+_MKDATA_LINK_FLAG_KEYS = ("LOCAL_LDFLAGS",)
+_MKDATA_SETTING_KEYS = (
+    "USE_PDB_FILE",
+    "MKMK_DEBUG",
+    "MKMK_DEBUGEDITANDCONTINUE",
+    "MK_BUILD_CONFIGURATION",
+    "BUILT_OBJECT_TYPE",
+    "TARGET_DYNLINK",
+)
+
+
+def _sanitize_mkdata_flag_tokens(value: str) -> List[str]:
+    """Keep compiler/linker switch tokens while dropping paths and assignments."""
+    tokens: List[str] = []
+    for tok in (value or "").split():
+        clean = tok.strip().strip('"').strip("'")
+        if not clean:
+            continue
+        if "\\" in clean or "=" in clean or "/" in clean[1:]:
+            continue
+        if not clean.startswith(("/", "-")):
+            continue
+        if ":" in clean and not re.match(r"^[/-][A-Za-z_][A-Za-z0-9_]*:[A-Za-z0-9_.,+-]+$", clean):
+            continue
+        if clean not in tokens:
+            tokens.append(clean)
+    return tokens
+
+
+def _discover_mkdata_files(
+    workspace_path: Path,
+    workspace_root: Path,
+    target_module: Optional[str] = None,
+    touched_modules: Optional[List[str]] = None,
+    arch: str = "win_b64",
+) -> List[Path]:
+    """Locate .mkdata.mk files scoped to target/touched modules when available."""
+    if workspace_path.is_dir() and workspace_path.name.endswith(".m"):
+        direct = workspace_path / "Objects" / arch / ".mkdata.mk"
+        return [direct] if direct.is_file() else []
+
+    all_files: Dict[str, Path] = {}
+    if workspace_root.is_dir():
+        for fw_dir in sorted(workspace_root.iterdir()):
+            if not (fw_dir.is_dir() and fw_dir.name.endswith(".edu")):
+                continue
+            for mod_dir in sorted(fw_dir.iterdir()):
+                if not (mod_dir.is_dir() and mod_dir.name.endswith(".m")):
+                    continue
+                mkdata = mod_dir / "Objects" / arch / ".mkdata.mk"
+                if mkdata.is_file():
+                    all_files[mod_dir.name.removesuffix(".m")] = mkdata
+
+    if target_module:
+        key = target_module.removesuffix(".m")
+        return [all_files[key]] if key in all_files else []
+    if touched_modules:
+        scoped = [all_files[m.removesuffix(".m")] for m in touched_modules if m.removesuffix(".m") in all_files]
+        if scoped:
+            return scoped
+    return [all_files[k] for k in sorted(all_files)]
+
+
+def _extract_mkdata_toolchain_flags(
+    workspace_path: Path,
+    workspace_root: Optional[Path] = None,
+    target_module: Optional[str] = None,
+    touched_modules: Optional[List[str]] = None,
+    arch: str = "win_b64",
+) -> Dict[str, Any]:
+    """Parse allow-listed, path-free toolchain flags from mkmk Objects/<arch>/.mkdata.mk."""
+    resolved_root = workspace_root or _resolve_workspace_root(workspace_path)
+    mkdata_files = _discover_mkdata_files(
+        workspace_path,
+        resolved_root,
+        target_module=target_module,
+        touched_modules=touched_modules,
+        arch=arch,
+    )
+    compiler_flags: List[str] = []
+    linker_flags: List[str] = []
+    settings: Dict[str, str] = {}
+    modules_scanned: List[str] = []
+    link_with_libs: set = set()
+    real_link_with_libs: set = set()
+
+    for mk_path in mkdata_files:
+        try:
+            text = mk_path.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        mod_name = mk_path.parents[2].name if len(mk_path.parents) >= 3 else mk_path.name
+        if mod_name not in modules_scanned:
+            modules_scanned.append(mod_name)
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if not val:
+                continue
+            if key in _MKDATA_FLAG_KEYS:
+                for flag in _sanitize_mkdata_flag_tokens(val):
+                    if flag not in compiler_flags:
+                        compiler_flags.append(flag)
+            elif key in _MKDATA_LINK_FLAG_KEYS:
+                for flag in _sanitize_mkdata_flag_tokens(val):
+                    if flag not in linker_flags:
+                        linker_flags.append(flag)
+            elif key in _MKDATA_SETTING_KEYS:
+                if "\\" in val or "/" in val:
+                    continue
+                if key not in settings:
+                    settings[key] = val
+            elif key == "LINK_WITH":
+                link_with_libs.update(tok for tok in val.split() if "\\" not in tok and "/" not in tok)
+            elif key == "REAL_LINK_WITH":
+                real_link_with_libs.update(tok for tok in val.split() if "\\" not in tok and "/" not in tok)
+
+    return {
+        "compiler": sorted(compiler_flags),
+        "linker": sorted(linker_flags),
+        "settings": settings,
+        "modules_scanned": sorted(modules_scanned)[:20],
+        "link_with_count": len(link_with_libs),
+        "real_link_with_count": len(real_link_with_libs),
+    }
+
+
+def _collect_toolchain_flags(
+    workspace_path: Path,
+    mkmk_output: str,
+    workspace_root: Optional[Path] = None,
+    target_module: Optional[str] = None,
+    touched_modules: Optional[List[str]] = None,
+    arch: str = "win_b64",
+) -> Dict[str, Any]:
+    """Collect toolchain flags from mkmk output and Objects/<arch>/.mkdata.mk."""
+    out_flags = _extract_toolchain_flags(mkmk_output)
+    mk_flags = _extract_mkdata_toolchain_flags(
+        workspace_path,
+        workspace_root=workspace_root,
+        target_module=target_module,
+        touched_modules=touched_modules,
+        arch=arch,
+    )
+    has_out = bool(out_flags["compiler"] or out_flags["linker"])
+    has_mk = bool(mk_flags["modules_scanned"])
+    if has_out and has_mk:
+        source = "mkmk_output+mkdata.mk"
+    elif has_mk:
+        source = "mkdata.mk"
+    elif has_out:
+        source = "mkmk_output"
+    else:
+        source = "unavailable"
+
+    result: Dict[str, Any] = {
+        "source": source,
+        "compiler": sorted(set(out_flags["compiler"]) | set(mk_flags["compiler"])),
+        "linker": sorted(set(out_flags["linker"]) | set(mk_flags["linker"])),
+    }
+    if has_mk:
+        result["settings"] = mk_flags["settings"]
+        result["modules_scanned"] = mk_flags["modules_scanned"]
+        result["link_with_count"] = mk_flags["link_with_count"]
+        result["real_link_with_count"] = mk_flags["real_link_with_count"]
+    return result
+
+
+def _format_toolchain_flags_log_line(flags: Dict[str, Any]) -> str:
+    """Render a compact, path-free summary line for build.log."""
+    parts = [
+        f"Toolchain flags (source={flags.get('source', 'unavailable')}):",
+        f"compiler={flags.get('compiler', [])}",
+        f"linker={flags.get('linker', [])}",
+    ]
+    settings = flags.get("settings") or {}
+    for key in _MKDATA_SETTING_KEYS:
+        if key in settings:
+            parts.append(f"{key}={settings[key]}")
+    if flags.get("modules_scanned"):
+        parts.append(f"modules={len(flags['modules_scanned'])}")
+        parts.append(f"link_with={flags.get('link_with_count', 0)}")
+        if flags.get("real_link_with_count"):
+            parts.append(f"real_link_with={flags['real_link_with_count']}")
+    return " ".join(parts)
+
+
 def _read_git_head_sha(workspace_root: Path) -> Optional[str]:
     """Read current git HEAD SHA for workspace_root (read-only, fail-open to None)."""
     try:
@@ -2432,7 +2624,6 @@ def build_workspace(
         # build result is cached only after post-build verification has had a
         # chance to change its status.
         build_result["prereq_workspace"] = str(_resolve_workspace_root(workspace_path))
-        build_result["toolchain_flags"] = _extract_toolchain_flags(output)
         source_rev = _read_git_head_sha(_resolve_workspace_root(workspace_path))
         if source_rev:
             build_result["source_rev"] = source_rev
@@ -2472,6 +2663,21 @@ def build_workspace(
         # otherwise every already-up-to-date DLL in the workspace gets
         # falsely flagged as stale.
         touched_mods = sorted(set(re.findall(r"#\s*make:\s*\S+?\.edu[\\/](\S+?)\.m\b", output)))
+        build_arch = (
+            caa_env.get_architecture()
+            if hasattr(caa_env, "get_architecture")
+            else "win_b64"
+        ) or "win_b64"
+        toolchain_flags = _collect_toolchain_flags(
+            workspace_path,
+            output,
+            workspace_root=verify_root,
+            target_module=effective_target_module,
+            touched_modules=touched_mods,
+            arch=build_arch,
+        )
+        build_result["toolchain_flags"] = toolchain_flags
+        logger.write(_format_toolchain_flags_log_line(toolchain_flags))
         # Only fall back to "check everything" (None) if the output doesn't
         # even contain a compilation/link section, which means we truly
         # can't tell what mkmk did (unexpected output format).
@@ -2508,11 +2714,6 @@ def build_workspace(
             build_result["verification"] = verify
             should_sync = True
             if status == "success" and verify.get("ok"):
-                build_arch = (
-                    caa_env.get_architecture()
-                    if hasattr(caa_env, "get_architecture")
-                    else "win_b64"
-                ) or "win_b64"
                 cat_res = compile_osm_catalogs(
                     workspace_path,
                     arch=build_arch,

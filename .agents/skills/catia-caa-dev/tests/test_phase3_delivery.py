@@ -52,6 +52,67 @@ class TestPhase3Traceability(unittest.TestCase):
         self.assertEqual(flags["linker"], ["/DEBUG", "/DLL", "/MACHINE:X64", "/OPT:REF"])
         self.assertNotIn("secret", json.dumps(flags))
 
+    def test_collect_toolchain_flags_reads_mkdata_sanitizes_and_falls_back(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            # Empty workspace -> unavailable
+            empty = build_mod._collect_toolchain_flags(ws, "step: compilation\nno flags here\n")
+            self.assertEqual(empty["source"], "unavailable")
+            self.assertEqual(empty["compiler"], [])
+            self.assertEqual(empty["linker"], [])
+
+            # Output only -> mkmk_output
+            out_only = build_mod._collect_toolchain_flags(ws, "cl.exe /O2 /EHsc foo.cpp\n")
+            self.assertEqual(out_only["source"], "mkmk_output")
+            self.assertEqual(out_only["compiler"], ["/EHsc", "/O2"])
+
+            # Create real-shaped B28 .mkdata.mk with secret/path keys
+            mk_dir = ws / "Fw.edu" / "ModA.m" / "Objects" / "win_b64"
+            mk_dir.mkdir(parents=True)
+            (mk_dir / ".mkdata.mk").write_text(
+                "\n".join([
+                    r"MODPATH=D:\secret\workspace\Fw.edu\ModA.m",
+                    r"MOD_INCPATH=D:\secret\inc",
+                    r"LOCAL_CCFLAGS=/EHsc /W3 /IC:/secret/dir /FOD:\secret\obj",
+                    "LOCAL_LDFLAGS=/DEBUG /MACHINE:X64 /OUT:C:/secret/ModA.dll",
+                    "USE_PDB_FILE=YES",
+                    "BUILT_OBJECT_TYPE=SHARED LIBRARY",
+                    "TARGET_DYNLINK=link1st link2nd",
+                    "MKMK_DEBUG=",
+                    "LINK_WITH=JS0GROUP JS0FM CATApplicationFrame",
+                    "REAL_LINK_WITH=JS0GROUP JS0FM CATApplicationFrame CATOmx",
+                    r"M_JS0GROUP=mkSharedLibrary \"C:\secret\JS0GROUP.m\"",
+                ]),
+                encoding="utf-8",
+            )
+            mk_only = build_mod._collect_toolchain_flags(
+                ws, "step: compilation\n# make: Fw.edu\\ModA.m\n", touched_modules=["ModA"]
+            )
+            self.assertEqual(mk_only["source"], "mkdata.mk")
+            self.assertEqual(mk_only["compiler"], ["/EHsc", "/W3"])
+            self.assertEqual(mk_only["linker"], ["/DEBUG", "/MACHINE:X64"])
+            self.assertEqual(mk_only["settings"]["USE_PDB_FILE"], "YES")
+            self.assertEqual(mk_only["settings"]["BUILT_OBJECT_TYPE"], "SHARED LIBRARY")
+            self.assertEqual(mk_only["settings"]["TARGET_DYNLINK"], "link1st link2nd")
+            self.assertNotIn("MKMK_DEBUG", mk_only["settings"])
+            self.assertEqual(mk_only["modules_scanned"], ["ModA.m"])
+            self.assertEqual(mk_only["link_with_count"], 3)
+            self.assertEqual(mk_only["real_link_with_count"], 4)
+            self.assertNotIn("secret", json.dumps(mk_only).lower())
+
+            # Merged source
+            merged = build_mod._collect_toolchain_flags(
+                ws, "cl.exe /O2 foo.cpp\n", target_module="ModA.m"
+            )
+            self.assertEqual(merged["source"], "mkmk_output+mkdata.mk")
+            self.assertEqual(merged["compiler"], ["/EHsc", "/O2", "/W3"])
+
+            line = build_mod._format_toolchain_flags_log_line(mk_only)
+            self.assertIn("source=mkdata.mk", line)
+            self.assertIn("USE_PDB_FILE=YES", line)
+            self.assertIn("link_with=3", line)
+            self.assertNotIn("secret", line.lower())
+
     def test_resolve_unique_change_link_unique_vs_ambiguous_vs_none(self):
         with tempfile.TemporaryDirectory() as td:
             ws = Path(td)
