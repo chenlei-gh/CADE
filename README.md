@@ -168,7 +168,7 @@ Expected output includes your CATIA installation path, TCK environment, and work
 ### Step 6: Verify the Installation
 
 ```bash
-# Quick test suite (85 suites, ~55s with -j 4, no CATIA needed)
+# Quick test suite (88 suites, ~55s with -j 4, no CATIA needed)
 python .agents/skills/catia-caa-dev/tests/test_master.py --quick -j 4
 
 # Static audit (cross-reference + deep audit, no CATIA needed)
@@ -273,7 +273,7 @@ CADE maintains quality gates verified through automated test suites:
   - **Tier C**: Live CATIA start/stop lifecycle (`CNEXT`).
 
 ```bash
-# Fast suite (85 suites, skips live CATIA; add -j 4 for parallel safe suites)
+# Fast suite (88 suites, skips live CATIA; add -j 4 for parallel safe suites)
 python .agents/skills/catia-caa-dev/tests/test_master.py --quick
 
 # Only suites impacted by current git changes
@@ -289,7 +289,7 @@ python .agents/skills/catia-caa-dev/tests/test_master.py
 python scripts/static_audit.py
 ```
 
-**Test baseline**: 86 suites (85 fast + 1 CATIA lifecycle).
+**Test baseline**: 89 suites (88 fast + 1 CATIA lifecycle).
 
 ---
 
@@ -309,6 +309,8 @@ python scripts/static_audit.py
 ---
 
 ## Documentation
+
+- [CADE Roadmap (Chinese)](.agents/skills/catia-caa-dev/docs/architecture/ROADMAP-CADE.md) — Priorities, milestones, and acceptance criteria
 
 - [SKILL Specification](.agents/skills/catia-caa-dev/SKILL.md) — Agent instructions and execution contracts
 - [SKILL Details](.agents/skills/catia-caa-dev/docs/references/SKILL_DETAILS.md) — Detailed tool, workflow, and troubleshooting reference

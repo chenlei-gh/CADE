@@ -151,12 +151,60 @@ SUITES = {
     "Workspace RIG": "test_workspace_rig.py",
     # ── Phase 2: ECRCL + cost-aware stopping + offline rule distillation ──
     "Phase 2 Convergence": "test_phase2_convergence.py",
+    # ── Phase 1 Reliability: R01-R06 fault injection & contract guards ──
+    "Phase 1 Reliability": "test_phase1_reliability.py",
+    # ── Phase 3 Delivery: traceability, L3 diagnostics, pack_runtime, resume ──
+    "Phase 3 Delivery": "test_phase3_delivery.py",
+    # ── Phase 4 Fault Replay: declarative desensitized regression replay ──
+    "Phase 4 Fault Replay": "test_phase4_replay.py",
 }
+
+_TIER_T0_SCRIPTS = {
+    "test_capability_contract.py",
+    "test_cross_reference.py",
+    "test_deep_audit.py",
+    "test_skill_yaml.py",
+    "test_caa_structure.py",
+    "test_template_include_guards.py",
+    "test_p54_boundary_exposure.py",
+    "test_kernel_public_api.py",
+}
+_TIER_T2_SCRIPTS = {
+    "test_e2e_integration.py",
+    "test_phase3_rollback.py",
+    "test_byte_identical_rollback.py",
+    "test_phase3_delivery.py",
+    "test_phase4_replay.py",
+    "test_mcp_stdio_encoding.py",
+    "test_mcp_apply_changeset.py",
+    "test_mcp_execute_plan.py",
+    "test_intent_gate.py",
+    "test_osm_catalog_compile.py",
+    "test_feature_catalog_sync.py",
+    "test_build_provenance_integration.py",
+    "test_runtime_view_architecture_and_rollback.py",
+}
+_TIER_T3_SCRIPTS = {
+    "test_build_and_run.py",
+    "test_full_regression.py",
+    "test_ui_scenario.py",
+    "test_catia_detection.py",
+}
+
+
+def _suite_tier(script: str) -> str:
+    if script in _TIER_T0_SCRIPTS:
+        return "T0"
+    if script in _TIER_T3_SCRIPTS:
+        return "T3"
+    if script in _TIER_T2_SCRIPTS:
+        return "T2"
+    return "T1"
 
 SKIP_SLOW = {"Int-1 Build & Run"}  # Skips CATIA start/stop in quick mode
 
 # Suites that need a shared CNEXT instance (start once, stop after all)
-NEEDS_CNEXT = {"Int-1 Build & Run", "Full System", "Kernel Edges", "UI Scenario"}
+NEEDS_CNEXT = {"Int-1 Build & Run", "Full System", "UI Scenario"}
 
 # Suites kept serial under -j > 1 because they touch CNEXT, global CACHE_DIR
 # globs, or shared runtime/cache environment variables.
@@ -166,7 +214,6 @@ SERIAL_ONLY_SCRIPTS = {
     "test_full_regression.py",
     "test_icons.py",
     "test_invocation_telemetry.py",
-    "test_kernel_edge_cases.py",
     "test_kernel_routing.py",
     "test_mcp_execute_plan.py",
     "test_p54_boundary_exposure.py",
@@ -245,6 +292,9 @@ VERIFY_STRINGS = {
     "test_text_encoding.py": "passed",
     "test_workspace_rig.py": "WORKSPACE RIG TESTS:",
     "test_phase2_convergence.py": "PHASE 2 CONVERGENCE TESTS:",
+    "test_phase1_reliability.py": "Phase 1 Reliability:",
+    "test_phase3_delivery.py": "Phase 3 Delivery:",
+    "test_phase4_replay.py": "Phase 4 Fault Replay:",
 }
 
 
@@ -281,17 +331,35 @@ def _collect_changed_files(base: str | None = None) -> list[str] | None:
     return sorted(changed)
 
 
-def _select_changed_scripts(base: str | None = None) -> tuple[set[str] | None, str]:
+_NON_CODE_EXTENSIONS = {".md", ".rst", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".ico"}
+
+
+def _has_code_changes(changed_files: list[str] | None) -> bool:
+    """Return True if any changed file is code/config/template rather than pure docs/media."""
+    if not changed_files:
+        return False
+    for rel in changed_files:
+        norm = rel.replace("\\", "/").lower()
+        name = Path(norm).name
+        if name in {"license", "license.md", ".gitignore", ".gitattributes"}:
+            continue
+        if Path(norm).suffix in _NON_CODE_EXTENSIONS:
+            continue
+        return True
+    return False
+
+
+def _select_changed_scripts(base: str | None = None) -> tuple[set[str] | None, str, list[str] | None]:
     """Use scripts/static_audit.py:find_impacted_tests to select suite scripts."""
     changed = _collect_changed_files(base=base)
     if changed is None:
-        return None, "git diff unavailable — falling back to full suite"
+        return None, "git diff unavailable — falling back to full suite", None
     if not changed:
-        return set(), "no changed files detected"
+        return set(), "no changed files detected", []
 
     sa_path = REPO_ROOT / "scripts" / "static_audit.py"
     if not sa_path.is_file():
-        return None, "scripts/static_audit.py not found — falling back to full suite"
+        return None, "scripts/static_audit.py not found — falling back to full suite", changed
 
     try:
         spec = importlib.util.spec_from_file_location("cade_static_audit", str(sa_path))
@@ -299,12 +367,12 @@ def _select_changed_scripts(base: str | None = None) -> tuple[set[str] | None, s
         spec.loader.exec_module(mod)
         impact = mod.find_impacted_tests(changed, tests_dir=SKILL_ROOT / "tests")
     except Exception as exc:
-        return None, f"find_impacted_tests failed ({exc}) — falling back to full suite"
+        return None, f"find_impacted_tests failed ({exc}) — falling back to full suite", changed
 
     selected = {
         Path(rel).name for rel in impact.get("impacted_tests", [])
     }
-    return selected, f"{len(changed)} changed file(s) -> {len(selected)} impacted test(s)"
+    return selected, f"{len(changed)} changed file(s) -> {len(selected)} impacted test(s)", changed
 
 
 def _run_one_suite(label: str, script: str, quick: bool, child_env: dict) -> dict:
@@ -360,6 +428,7 @@ def _filter_suites(
     quick: bool,
     only: list[str] | None,
     changed_scripts: set[str] | None,
+    tiers: set[str] | None = None,
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     patterns = []
     if only:
@@ -374,6 +443,9 @@ def _filter_suites(
     for label, script in SUITES.items():
         if quick and label in SKIP_SLOW:
             skipped.append((label, "quick mode"))
+            continue
+        if tiers is not None and _suite_tier(script) not in tiers:
+            skipped.append((label, f"tier {_suite_tier(script)}"))
             continue
         if changed_scripts is not None and script not in changed_scripts:
             continue
@@ -391,9 +463,26 @@ def run(
     only: list[str] | None = None,
     changed: bool = False,
     base: str | None = None,
+    tier: list[str] | None = None,
 ):
     wall_t0 = time.time()
     cnext_started = False
+
+    valid_tiers = {"T0", "T1", "T2", "T3"}
+    tiers: set[str] | None = None
+    if tier:
+        parsed_tiers: set[str] = set()
+        for item in tier:
+            for part in item.split(","):
+                t = part.strip().upper()
+                if not t:
+                    continue
+                if t not in valid_tiers:
+                    print(f"  [ERROR] Invalid --tier value: {t!r} (expected one of T0, T1, T2, T3)")
+                    return False
+                parsed_tiers.add(t)
+        if parsed_tiers:
+            tiers = parsed_tiers
 
     # Child test scripts print unicode (CJK, em-dash, status glyphs). On a GBK
     # Windows console they inherit the GBK code page and crash inside their own
@@ -406,10 +495,20 @@ def run(
 
     changed_scripts: set[str] | None = None
     changed_note = ""
+    changed_files: list[str] | None = None
     if changed:
-        changed_scripts, changed_note = _select_changed_scripts(base=base)
+        changed_scripts, changed_note, changed_files = _select_changed_scripts(base=base)
 
-    selected, skipped = _filter_suites(quick=quick, only=only, changed_scripts=changed_scripts)
+    selected, skipped = _filter_suites(
+        quick=quick, only=only, changed_scripts=changed_scripts, tiers=tiers
+    )
+    fallback_note = ""
+    if not selected and changed and not only and not tiers and _has_code_changes(changed_files):
+        fallback_note = (
+            "code/config changes matched no runnable suite under --changed "
+            "— falling back to full suite"
+        )
+        selected, skipped = _filter_suites(quick=quick, only=None, changed_scripts=None, tiers=None)
     jobs = max(1, int(jobs))
 
     print("=" * 70)
@@ -418,6 +517,8 @@ def run(
     mode_parts = ["QUICK (skip slow)" if quick else "FULL"]
     if jobs > 1:
         mode_parts.append(f"jobs={jobs}")
+    if tiers:
+        mode_parts.append(f"tier={','.join(sorted(tiers))}")
     if changed:
         mode_parts.append("changed")
     if only:
@@ -425,14 +526,29 @@ def run(
     print(f"  Mode: {' | '.join(mode_parts)}")
     if changed_note:
         print(f"  Selection: {changed_note}")
+    if fallback_note:
+        print(f"  [WARN] {fallback_note}")
     print("=" * 70)
 
     for label, reason in skipped:
         print(f"\n  [SKIP] {label:<30s} ({reason})")
 
     if not selected:
-        print("\n  No matching suites to run.")
-        return True
+        if only:
+            print(f"\n  [ERROR] --only matched no suites (patterns: {','.join(only)}).")
+            print(f"  RESULT: 0/0 executed, {len(skipped)} skipped")
+            return False
+        if changed and changed_files is not None and not changed_files:
+            print("\n  [SKIP] No changed files detected — nothing to run.")
+            print(f"  RESULT: 0/0 executed, {len(skipped)} skipped")
+            return True
+        if changed and changed_files is not None and not _has_code_changes(changed_files):
+            print("\n  [SKIP] Only non-code/documentation changes detected — nothing to run.")
+            print(f"  RESULT: 0/0 executed, {len(skipped)} skipped")
+            return True
+        print("\n  [ERROR] No matching suites to run.")
+        print(f"  RESULT: 0/0 executed, {len(skipped)} skipped")
+        return False
 
     results: dict[str, dict] = {}
     parallel_batch: list[tuple[str, str]] = []
@@ -513,7 +629,19 @@ def run(
 
     # Summary
     print("\n" + "=" * 70)
-    print(f"  RESULT: {passed}/{total} suites ({passed / total * 100:.0f}%)")
+    print(f"  RESULT: {passed}/{total} executed ({passed / total * 100:.0f}%), {len(skipped)} skipped")
+    tier_run = {t: 0 for t in ("T0", "T1", "T2", "T3")}
+    tier_skip = {t: 0 for t in ("T0", "T1", "T2", "T3")}
+    for _, sc in selected:
+        tier_run[_suite_tier(sc)] += 1
+    for lbl, _ in skipped:
+        sc = SUITES.get(lbl, "")
+        if sc:
+            tier_skip[_suite_tier(sc)] += 1
+    tier_summary = " | ".join(
+        f"{t}:{tier_run[t]} run/{tier_skip[t]} skip" for t in ("T0", "T1", "T2", "T3")
+    )
+    print(f"  Tiers:  {tier_summary}")
     if jobs > 1:
         print(f"  Time:   wall {wall_time:.1f}s (suite sum {sum_time:.1f}s)")
     else:
@@ -563,6 +691,10 @@ if __name__ == "__main__":
         "--base", default=None,
         help="Optional git ref for --changed (diffs <base>...HEAD plus working tree)",
     )
+    parser.add_argument(
+        "--tier", action="append", default=None,
+        help="Run only suites in given tier(s): T0, T1, T2, T3 (repeatable/comma-separated)",
+    )
     args = parser.parse_args()
 
     ok = run(
@@ -571,5 +703,6 @@ if __name__ == "__main__":
         only=args.only,
         changed=args.changed,
         base=args.base,
+        tier=args.tier,
     )
     sys.exit(0 if ok else 1)

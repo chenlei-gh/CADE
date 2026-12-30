@@ -306,6 +306,7 @@ def main():
         "impact": cmd_impact,
         "prereq": cmd_prereq_manager,
         "edit-logic": cmd_edit_logic,
+        "pack-runtime": cmd_pack_runtime,
         "setup": cmd_setup,
         "health": cmd_health,
         "test": cmd_test,
@@ -317,7 +318,7 @@ def main():
         cmd_version()
     elif cmd in handlers:
         # Subcommands with their own argparse/forwarded --help pass through.
-        if ("-h" in args or "--help" in args) and cmd not in ("prereq", "edit-logic"):
+        if ("-h" in args or "--help" in args) and cmd not in ("prereq", "edit-logic", "pack-runtime"):
             doc = (handlers[cmd].__doc__ or "").strip()
             if doc:
                 print(doc)
@@ -1145,11 +1146,14 @@ def cmd_edit_logic(args):
         return 1
 
     expected_enc = text_encoding_for(target)
+    content_bytes = None
+    target_bytes = None
     if content_file:
         content_path = Path(content_file)
         if not content_path.is_file():
             print(json.dumps({"status": "error", "message": f"content file not found: {content_file}"}))
             return 1
+        content_bytes = content_path.read_bytes()
         try:
             new_content, _ = read_text_with_encoding(content_path)
         except UnicodeDecodeError as exc:
@@ -1158,9 +1162,11 @@ def cmd_edit_logic(args):
                 "message": f"cannot decode content file '{content_path}': {exc}",
             }, ensure_ascii=False))
             return 1
+        if target.is_file():
+            target_bytes = target.read_bytes()
         if target.is_file() and expected_enc != "gbk":
             try:
-                _, target_enc = decode_text_strict(target.read_bytes())
+                _, target_enc = decode_text_strict(target_bytes)
             except UnicodeDecodeError:
                 target_enc = ""
             if target_enc == "gbk":
@@ -1210,13 +1216,23 @@ def cmd_edit_logic(args):
         }, indent=2, ensure_ascii=False))
         return 1
 
-    # 2. Build ChangeSet, capture pre-edit baseline, and apply
+    # 2. Build ChangeSet, capture pre-edit baseline, and apply (unless register-only or byte-identical)
     from changeset import ChangeSet
     from provenance_guard import (
         extract_expected_changes_from_changeset,
         compute_change_provenance,
         compute_file_sha256,
     )
+    if content_file and target_bytes is not None and content_bytes == target_bytes:
+        print(json.dumps({
+            "status": "unchanged",
+            "written": False,
+            "file": file_arg,
+            "rollback_id": None,
+            "message": "content file is byte-identical to target; skipped disk write",
+        }, indent=2, ensure_ascii=False))
+        return 0
+
     cs = ChangeSet(action="edit_logic", description=reason)
     if target.exists():
         cs.add_modify(target, new_content)
@@ -1229,29 +1245,39 @@ def cmd_edit_logic(args):
         if p.exists():
             baseline[exp.path] = compute_file_sha256(p)
 
-    apply_result = cs.apply(workspace_root=ws)
-    if apply_result["status"] != "applied":
-        print(json.dumps(apply_result, indent=2, ensure_ascii=False))
-        return 1
-    rollback_id = apply_result.get("rollback_id")
+    if not content_file:
+        # Register-only mode: preserve exact on-disk bytes (mixed EOL, BOM, GBK, EOF newline).
+        from backup import BackupManager
+        rollback_id = BackupManager(ws).create_backup(cs)
+        result_status = "registered"
+        written = False
+        current = dict(baseline)
+    else:
+        apply_result = cs.apply(workspace_root=ws)
+        if apply_result["status"] != "applied":
+            print(json.dumps(apply_result, indent=2, ensure_ascii=False))
+            return 1
+        rollback_id = apply_result.get("rollback_id")
 
-    verification = apply_result.get("verification") or {}
-    if verification.get("status") not in (None, "passed"):
-        print(json.dumps({
-            "status": "error",
-            "message": "postcondition verification failed",
-            "file": file_arg,
-            "rollback_id": rollback_id,
-            "verification": verification,
-        }, indent=2, ensure_ascii=False))
-        return 1
+        verification = apply_result.get("verification") or {}
+        if verification.get("status") not in (None, "passed"):
+            print(json.dumps({
+                "status": "error",
+                "message": "postcondition verification failed",
+                "file": file_arg,
+                "rollback_id": rollback_id,
+                "verification": verification,
+            }, indent=2, ensure_ascii=False))
+            return 1
+        result_status = "applied"
+        written = True
+        current = {}
+        for exp in expected:
+            p = ws / exp.path
+            if p.exists():
+                current[exp.path] = compute_file_sha256(p)
 
     # 3. Provenance: compare pre-edit baseline against post-edit state
-    current = {}
-    for exp in expected:
-        p = ws / exp.path
-        if p.exists():
-            current[exp.path] = compute_file_sha256(p)
     provenance = compute_change_provenance(baseline, current, expected)
 
     # 4. Write intent declaration
@@ -1266,7 +1292,8 @@ def cmd_edit_logic(args):
     )
 
     print(json.dumps({
-        "status": "applied",
+        "status": result_status,
+        "written": written,
         "file": file_arg,
         "rollback_id": rollback_id,
         "provenance": provenance.to_dict(),
@@ -1274,6 +1301,42 @@ def cmd_edit_logic(args):
     }, indent=2, ensure_ascii=False))
     return 0
 
+
+
+def cmd_pack_runtime(args):
+    """Package runtime view artifacts into a CRC-verified release ZIP.
+
+    Usage:
+      cade pack-runtime --manifest <pack.json> --output <out.zip> [--workspace ws]
+                        [--previous <prev.zip>] [--allow-dirty] [--preview] [--task-id id]
+    """
+    import argparse
+    import json
+    from pack_runtime import execute_pack_runtime, load_pack_manifest
+
+    parser = argparse.ArgumentParser(prog="cade pack-runtime", add_help=True)
+    parser.add_argument("--manifest", required=True, help="Versioned pack manifest JSON path")
+    parser.add_argument("--output", required=True, help="Output ZIP archive path")
+    parser.add_argument("--workspace", default=None, help="Workspace root directory")
+    parser.add_argument("--previous", default=None, help="Previous release ZIP for diff")
+    parser.add_argument("--allow-dirty", action="store_true", help="Allow uncommitted git files")
+    parser.add_argument("--preview", action="store_true", help="Plan only without writing ZIP")
+    parser.add_argument("--task-id", default=None, help="Delivery task ID for resume state")
+    parsed = parser.parse_args(args)
+
+    ws = Path(parsed.workspace).resolve() if parsed.workspace else Path(_get_default_ws()).resolve()
+    manifest = load_pack_manifest(Path(parsed.manifest))
+    result = execute_pack_runtime(
+        workspace_root=ws,
+        manifest=manifest,
+        output_zip=Path(parsed.output),
+        previous_zip=Path(parsed.previous) if parsed.previous else None,
+        allow_dirty=parsed.allow_dirty,
+        preview=parsed.preview,
+        task_id=parsed.task_id,
+    )
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0 if result.get("status") in ("success", "pending_execution") else 1
 
 
 def cmd_setup(args):

@@ -38,6 +38,9 @@
 #
 # 字段纪律（v0）：name / description / triggers / bindings / forbidden(可选)
 #   - 不引入 status/domain/owner/dependency 字段；domain 仅作注释分组
+#   - 执行元数据字段（Phase 2, P2-2，由 tools/check_capabilities.py 值域与冲突校验）：
+#     side_effect (read_only|write_fs|exec_process|external_sync),
+#     preview_supported (true|false), rollback (none|backup|changeset)
 #   - available:false 延期到第一个 experimental 能力登记时再加
 #   - 知识挂载不建字段：Knowledge/FP 通过 knowledge_ref 反向引用能力名
 #
@@ -57,6 +60,9 @@ capabilities:
       - 更新agent工作区
     bindings:
       cli: sh ../../../sync_agents.sh
+    side_effect: external_sync
+    preview_supported: true
+    rollback: none
     note: 路径相对 skill 根解析后为 CADE repo 根/sync_agents.sh（catia-caa-dev 上三层
           即 .agents/skills/catia-caa-dev → CADE 根，脚本在 repo 根而非 DevTools 根）；
           人机惯例是从 CADE repo 根执行 sh sync_agents.sh，等效。
@@ -74,6 +80,9 @@ capabilities:
     bindings:
       cli: cade build
       python: build.build_workspace
+    side_effect: exec_process
+    preview_supported: true
+    rollback: none
     forbidden:
       - 直接运行 mkmk（绕过资源同步与验证，见 FP-13）
       - VS 内编译后不补资源同步
@@ -91,6 +100,9 @@ capabilities:
       - 没有图标
     bindings:
       python: build.sync_runtime_view
+    side_effect: write_fs
+    preview_supported: false
+    rollback: none
     note: 通常由 build_workspace 自动调用；仅手动 mkmk/VS 编译后需单独执行（FP-13）。
           与 create_runtime_view 的区别：本能力拷贝资源文件，不重建 RV 结构。
 
@@ -104,6 +116,26 @@ capabilities:
     bindings:
       cli: cade rv
       python: build.create_runtime_view
+    side_effect: exec_process
+    preview_supported: true
+    rollback: none
+    note: 构建失败或目录缺失时重建；不替代 compile
+
+  - name: pack_runtime
+    description: 按版本化清单打包运行时交付 ZIP（含 RELEASE.txt、SHA-256、差异与 CRC 回读校验）
+    triggers:
+      - 打包发布
+      - 运行时发布包
+      - pack_runtime
+      - 生成发布zip
+    bindings:
+      cli: cade pack-runtime
+      python: pack_runtime.execute_pack_runtime
+    side_effect: write_fs
+    preview_supported: true
+    rollback: none
+    note: 排除调试文件与本地缓存；脏工作区默认阻断（需显式 --allow-dirty）；
+          不硬编码历史条目数或 DLL 数
 
   - name: generate_icon
     description: 通用高清图标生成与一键部署引擎（512 Master超采样/22x22 Normal+32x32 Large双位图量化，自动部署并注入.CATRsc）
@@ -218,6 +250,9 @@ capabilities:
       - analyze
     bindings:
       cli: cade analyze [workspace] [--modules|--commands|--deps|--graph]
+    side_effect: read_only
+    preview_supported: false
+    rollback: none
     note: cade validate 是本能力的薄 alias（同走 kernel analyze），不单列
 
   - name: diagnose_workspace
@@ -229,6 +264,9 @@ capabilities:
       - diagnose
     bindings:
       cli: cade diagnose [workspace]
+    side_effect: read_only
+    preview_supported: false
+    rollback: none
 
   - name: fix_workspace
     description: 诊断+自动修复工作区问题（经 kernel repair）
@@ -252,7 +290,10 @@ capabilities:
       - 修改算法
     bindings:
       cli: cade edit-logic --file <path> --reason "<why>" [--content-file <f>] [--workspace ws]
-    note: 仅当既有生成器/修复器无法覆盖手写算法时使用，强制静态头文件/API校验、创建回滚点并自动签署意图声明
+    side_effect: write_fs
+    preview_supported: false
+    rollback: changeset
+    note: 仅当既有生成器/修复器无法覆盖手写算法时使用；不传 --content-file 为事后登记模式（跳过落盘，建只读备份 manifest 后签意图），传 --content-file 为受控写入模式（静态校验+GBK保护+ChangeSet原子写入；字节一致则跳过写入）。调用时须用 python <SKILL_ROOT>/skills/cade.py edit-logic ...，保持 MCP 入口仍为 develop/analyze/repair
   - name: refactor_code
     description: 重构（rename/move 命令与模块）
     triggers:
@@ -320,6 +361,9 @@ capabilities:
     bindings:
       cli: cade run [workspace] [--stop|--macro|--status]
       python: run.start_catia_runtime
+    side_effect: exec_process
+    preview_supported: true
+    rollback: none
     forbidden:
       - 直接运行 CATSTART.exe 或 CNEXT.exe（不挂 Runtime View，自定义 CAA DLL 不加载）
       - 不带 workspace 调用 run.py / start_catia_runtime（裸机启动，status=started 不代表环境已挂载）

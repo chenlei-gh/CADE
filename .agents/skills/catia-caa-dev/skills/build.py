@@ -253,9 +253,28 @@ def verify_build(
             if stale_issue:
                 issues.append(stale_issue)
 
+    def _safe_sha256(path: Path) -> Optional[str]:
+        try:
+            import hashlib
+            h = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+        except OSError:
+            return None
+
+    dll_entries = []
+    for d in dlls:
+        entry = {"name": d.name, "size": d.stat().st_size}
+        digest = _safe_sha256(d)
+        if digest:
+            entry["sha256"] = digest
+        dll_entries.append(entry)
+
     return {
         "dll_count": len(dlls),
-        "dlls": [{"name": d.name, "size": d.stat().st_size} for d in dlls],
+        "dlls": dll_entries,
         "issues": issues,
         "ok": len(issues) == 0,
     }
@@ -2012,6 +2031,52 @@ def _compute_warning_diff(
         }
 
 
+def _extract_toolchain_flags(mkmk_output: str) -> Dict[str, Any]:
+    """Extract key compiler/linker options from mkmk output (no paths/secrets)."""
+    compiler_flags: List[str] = []
+    linker_flags: List[str] = []
+    cl_pat = re.compile(r"(?:^|\s)(/(?:O[12xdtsbi]|Z[iI7]|M[TD]d?|EH[scra]+|GR-?|W[0-4]|WX|LDd?|GS-?))(?=\s|$)")
+    lk_pat = re.compile(r"(?:^|\s)(/(?:DEBUG(?::\S+)?|MACHINE:\S+|OPT:\S+|DLL|INCREMENTAL(?::\S+)?|RELEASE|LTCG))(?=\s|$)", re.IGNORECASE)
+    for raw in (mkmk_output or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        lower = line.lower()
+        if "cl.exe" in lower or re.search(r"\bcl\s+/", lower):
+            for m in cl_pat.finditer(line):
+                flag = m.group(1)
+                if flag not in compiler_flags:
+                    compiler_flags.append(flag)
+        if "link.exe" in lower or re.search(r"\blink\s+/", lower):
+            for m in lk_pat.finditer(line):
+                flag = m.group(1)
+                if flag not in linker_flags:
+                    linker_flags.append(flag)
+    return {
+        "compiler": sorted(compiler_flags),
+        "linker": sorted(linker_flags),
+    }
+
+
+def _read_git_head_sha(workspace_root: Path) -> Optional[str]:
+    """Read current git HEAD SHA for workspace_root (read-only, fail-open to None)."""
+    try:
+        proc = subprocess.run(
+            ["git", "--no-pager", "rev-parse", "HEAD"],
+            cwd=str(workspace_root),
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if proc.returncode == 0:
+            sha = (proc.stdout or "").strip()
+            if re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+                return sha
+    except Exception:
+        pass
+    return None
+
+
 def build_workspace(
     workspace_path: Path, options: str = "-u -a", timeout: int = 600,
     skip_gate: bool = False,
@@ -2367,6 +2432,10 @@ def build_workspace(
         # build result is cached only after post-build verification has had a
         # chance to change its status.
         build_result["prereq_workspace"] = str(_resolve_workspace_root(workspace_path))
+        build_result["toolchain_flags"] = _extract_toolchain_flags(output)
+        source_rev = _read_git_head_sha(_resolve_workspace_root(workspace_path))
+        if source_rev:
+            build_result["source_rev"] = source_rev
 
         # Post-build verification (P1-005 fix)
         # Discover expected module names from frameworks. In module-scoped

@@ -568,27 +568,80 @@ def verify_module_loaded(pid: int, expected_dll_path: Path) -> tuple:
         return "UNKNOWN", {"reason": "cannot_enumerate_process_modules_insufficient_privileges_or_exited"}
 
     exp_resolved = str(Path(expected_dll_path).resolve()).lower()
+    exp_basename = Path(expected_dll_path).name.lower()
     matched = None
+    same_name_others = []
     for mod in loaded_modules:
-        if str(Path(mod).resolve()).lower() == exp_resolved:
-            matched = mod
-            break
+        mod_path = Path(mod)
+        mod_resolved = str(mod_path.resolve()).lower()
+        if mod_resolved == exp_resolved:
+            if matched is None:
+                matched = mod
+        elif mod_path.name.lower() == exp_basename:
+            same_name_others.append(mod)
+
+    def _safe_sha256(p: Path):
+        try:
+            if not p.is_file():
+                return None
+            import hashlib
+            h = hashlib.sha256()
+            with open(p, "rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+        except OSError:
+            return None
+
+    exp_sha256 = _safe_sha256(Path(expected_dll_path))
 
     if matched:
-        return "PASS", {
+        ev = {
             "expected_path": exp_resolved,
             "matched_path": matched,
             "match_scope": "exact_absolute_physical_path",
             "enumeration_complete": True,
             "module_paths_complete": True,
+            "duplicate_same_name_paths": same_name_others,
         }
-    return "FAIL", {
+        if exp_sha256:
+            ev["expected_dll_sha256"] = exp_sha256
+        return "PASS", ev
+
+    if same_name_others:
+        ev = {
+            "expected_path": exp_resolved,
+            "total_loaded_modules": len(loaded_modules),
+            "match_found": False,
+            "failure_kind": "stale_same_name_dll",
+            "same_name_loaded_paths": same_name_others,
+            "enumeration_complete": True,
+            "module_paths_complete": True,
+            "note": (
+                "A DLL with the same filename is loaded from a different directory; "
+                "this may be a stale or shadowing copy."
+            ),
+        }
+        if exp_sha256:
+            ev["expected_dll_sha256"] = exp_sha256
+        return "FAIL", ev
+
+    ev = {
         "expected_path": exp_resolved,
         "total_loaded_modules": len(loaded_modules),
         "match_found": False,
+        "failure_kind": "not_loaded_possibly_deferred",
+        "same_name_loaded_paths": [],
         "enumeration_complete": True,
         "module_paths_complete": True,
+        "note": (
+            "Target DLL is not currently mapped in the process; it may be delayed/lazy-loaded "
+            "or never activated. Do not infer PASS."
+        ),
     }
+    if exp_sha256:
+        ev["expected_dll_sha256"] = exp_sha256
+    return "FAIL", ev
 
 
 def _pid_running(pid: int) -> bool:

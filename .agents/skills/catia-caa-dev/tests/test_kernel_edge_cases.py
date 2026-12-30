@@ -308,12 +308,34 @@ br_requests = [
     "runtime view",
 ]
 
-for req in br_requests:
-    result = k_br._handle_build_run(req)
-    if result is not None:
-        check(f"build_run: {req[:20]} → routed", "status" in result, result.get("status", "?"))
-    else:
-        check(f"build_run: {req[:20]} → None (fine)", True)
+from unittest.mock import patch as _mock_patch
+
+_mock_ok = {"status": "ok", "message": "mocked"}
+with (
+    _mock_patch("build.incremental_build", return_value=_mock_ok) as _m_inc,
+    _mock_patch("build.full_build", return_value=_mock_ok) as _m_full,
+    _mock_patch("build.clean_build", return_value=_mock_ok) as _m_clean,
+    _mock_patch("build.build_with_threads", return_value=_mock_ok),
+    _mock_patch("build.create_runtime_view", return_value=_mock_ok) as _m_rv,
+    _mock_patch("build.setup_prerequisite_path", return_value=_mock_ok),
+    _mock_patch("run.start_catia_runtime", return_value=_mock_ok) as _m_start,
+    _mock_patch("run.stop_catia", return_value=_mock_ok) as _m_stop,
+    _mock_patch("run.check_catia_running", return_value=_mock_ok),
+    _mock_patch("run.run_catia_macro", return_value=_mock_ok),
+    _mock_patch("run.run_catia_batch", return_value=_mock_ok),
+):
+    for req in br_requests:
+        result = k_br._handle_build_run(req)
+        if result is not None:
+            check(f"build_run: {req[:20]} → routed", "status" in result, result.get("status", "?"))
+        else:
+            check(f"build_run: {req[:20]} → None (fine)", True)
+    check("build_run mock: incremental_build called", _m_inc.call_count == 1, _m_inc.call_count)
+    check("build_run mock: full_build called", _m_full.call_count == 1, _m_full.call_count)
+    check("build_run mock: clean_build called", _m_clean.call_count == 1, _m_clean.call_count)
+    check("build_run mock: create_runtime_view called", _m_rv.call_count == 1, _m_rv.call_count)
+    check("build_run mock: start_catia_runtime called", _m_start.call_count == 1, _m_start.call_count)
+    check("build_run mock: stop_catia called", _m_stop.call_count == 1, _m_stop.call_count)
 
 shutil.rmtree(ws3, ignore_errors=True)
 

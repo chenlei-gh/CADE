@@ -86,10 +86,15 @@ def collect_registry():
 # ────────────────────────────────────────────────────────────────────
 # Routing contract checks (SKILL_ROOT/capabilities.yaml)
 # ────────────────────────────────────────────────────────────────────
-# v0 contract fields.  Anything else is a WARNING (exploration is allowed),
-# not an error — the schema must not block v0 iteration.
+# Contract fields.  Anything else is a WARNING (exploration is allowed),
+# not an error — the schema must not block iteration.
 CONTRACT_FIELDS = {"name", "description", "triggers", "bindings",
-                   "forbidden", "note"}
+                   "forbidden", "note",
+                   "side_effect", "preview_supported", "rollback"}
+# Enforced domain values for optional execution-metadata fields (Phase 2, P2-2).
+SIDE_EFFECT_VALUES = ("read_only", "write_fs", "exec_process", "external_sync")
+BOOL_TEXT_VALUES = ("true", "false")
+ROLLBACK_VALUES = ("none", "backup", "changeset")
 # Binding types the router understands, in agent-priority order.
 BINDING_TYPES = ("mcp", "cli", "python")
 
@@ -241,6 +246,23 @@ def check_contract_schema(caps):
         for dup in c.get("_dup_bindings", []):
             errors.append(f"{name}: duplicate binding key '{dup}' "
                           f"(second declaration silently overwrote the first)")
+        # Execution-metadata domain & consistency checks (Phase 2, P2-2)
+        se = c.get("side_effect")
+        ps = c.get("preview_supported")
+        rb = c.get("rollback")
+        if se is not None and se not in SIDE_EFFECT_VALUES:
+            errors.append(f"{name}: invalid side_effect '{se}' "
+                          f"(allowed: {list(SIDE_EFFECT_VALUES)})")
+        if ps is not None and ps not in BOOL_TEXT_VALUES:
+            errors.append(f"{name}: invalid preview_supported '{ps}' "
+                          f"(allowed: {list(BOOL_TEXT_VALUES)})")
+        if rb is not None and rb not in ROLLBACK_VALUES:
+            errors.append(f"{name}: invalid rollback '{rb}' "
+                          f"(allowed: {list(ROLLBACK_VALUES)})")
+        if se == "read_only" and rb in ("backup", "changeset"):
+            errors.append(f"{name}: conflicting contract — read_only cannot declare rollback='{rb}'")
+        if se == "external_sync" and rb == "changeset":
+            errors.append(f"{name}: conflicting contract — external_sync cannot declare rollback='changeset'")
     return errors, warnings
 
 

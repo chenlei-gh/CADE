@@ -32,6 +32,8 @@ from __future__ import annotations
 import base64
 import difflib
 import json
+import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -54,6 +56,40 @@ def _detect_line_ending(raw: Optional[bytes]) -> bytes:
     if lf_only_count > crlf_count:
         return b"\n"
     return b"\r\n"
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Write bytes atomically via sibling temp file + fsync + os.replace.
+
+    On short-write, disk-full, or encoding/IO errors before replacement, the
+    destination file remains completely untouched and the temp file is cleaned up.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent),
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            fd = -1  # owned by file object now
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        if fd != -1:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
 
 
 # ─── Patch ───────────────────────────────────────────────────────
@@ -542,9 +578,8 @@ class ChangeSet:
             # 3. Create new files
             for path_str, content in self.created.items():
                 p = Path(path_str)
-                p.parent.mkdir(parents=True, exist_ok=True)
                 if path_str in self._binary:
-                    p.write_bytes(self._binary[path_str])
+                    _atomic_write_bytes(p, self._binary[path_str])
                 elif content == "[BINARY]":
                     # Unreachable via apply(): _pre_validate_files() rejects a
                     # placeholder without bytes before any write. Kept as a
@@ -552,10 +587,10 @@ class ChangeSet:
                     # cannot create an empty file here.
                     pass
                 else:
-                    # Pre-encode strictly before opening the file so an unencodable
+                    # Pre-encode strictly before touching disk so an unencodable
                     # character (e.g. emoji in Simplified_Chinese/*.CATNls) fails
                     # without truncating or writing partial bytes.
-                    p.write_bytes(self._expected_text_bytes(p, content))
+                    _atomic_write_bytes(p, self._expected_text_bytes(p, content))
                 applied_created.append(path_str)
                 result["created"].append(path_str)
 
@@ -569,7 +604,9 @@ class ChangeSet:
             for path_str, content in self.modified.items():
                 mp = Path(path_str)
                 orig_raw = self._backups.get(path_str, (None, None))[1]
-                mp.write_bytes(self._expected_text_bytes(mp, content, raw_orig=orig_raw))
+                payload = self._expected_text_bytes(mp, content, raw_orig=orig_raw)
+                if orig_raw is None or payload != orig_raw:
+                    _atomic_write_bytes(mp, payload)
                 applied_modified.append(path_str)
                 result["modified"].append(path_str)
 
@@ -581,9 +618,9 @@ class ChangeSet:
                 result["deleted"].append(str(p))
 
         except Exception as e:
-            # Rollback all applied operations (P0-003)
+            # Rollback all applied operations (P0-003 / R02)
             last_error = str(e)
-            self._rollback_operations(
+            rollback_errors = self._rollback_operations(
                 applied_created, applied_modified, applied_deleted, applied_patched
             )
             # Disk changed even though the ChangeSet failed — invalidate cached
@@ -592,6 +629,19 @@ class ChangeSet:
             snapshot_invalidation.bump()
             result["status"] = "failed"
             result["errors"].append(last_error)
+            result["rollback_status"] = "rollback_partial" if rollback_errors else "rolled_back"
+            result["rollback_errors"] = rollback_errors
+            if rollback_errors:
+                failed_paths = ", ".join(err["path"] for err in rollback_errors)
+                backup_hint = (
+                    f" (backup rollback_id={result['rollback_id']})"
+                    if result.get("rollback_id")
+                    else ""
+                )
+                result["errors"].append(
+                    f"Rollback incomplete for {len(rollback_errors)} path(s): "
+                    f"{failed_paths}{backup_hint}"
+                )
             result["execution"] = {"status": "failed"}
             result["verification"] = {
                 "status": "not_run",
@@ -616,11 +666,23 @@ class ChangeSet:
     ) -> bytes:
         """Bytes apply() emits for text. Must match the writer exactly.
 
-        Preserves the original file line ending (LF vs CRLF) when raw_orig
-        is supplied; defaults to CRLF for new files or files without newlines.
+        Preserves raw_orig byte-for-byte (including mixed EOL, BOM, and missing
+        trailing newline) when normalized text content is unchanged and encoding
+        matches. Otherwise preserves dominant LF vs CRLF for existing files and
+        defaults to CRLF for new files or files without newlines.
         """
         enc = _text_encoding_for(path)
         encoded = content.encode(enc, errors="strict")
+        if raw_orig is not None:
+            try:
+                orig_text, orig_enc = decode_text_strict(raw_orig, path)
+                norm_orig = orig_text.replace("\r\n", "\n").replace("\r", "\n")
+                norm_new = content.replace("\r\n", "\n").replace("\r", "\n")
+                enc_match = (orig_enc == enc) or (orig_enc == "utf-8" and enc == "utf-8")
+                if enc_match and norm_orig == norm_new:
+                    return raw_orig
+            except UnicodeDecodeError:
+                pass
         # GBK double-byte trailing bytes (0x40..0xFE) never collide with 0x0A/0x0D.
         normalized = encoded.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         if _detect_line_ending(raw_orig) == b"\r\n":
@@ -726,21 +788,23 @@ class ChangeSet:
         modified_paths: List[str],
         deleted_paths: List[str],
         patched_paths: List[str],
-    ):
-        """Rollback applied operations in reverse order."""
+    ) -> List[Dict[str, str]]:
+        """Rollback applied operations in reverse order and report any failures."""
+        rollback_errors: List[Dict[str, str]] = []
+
         # Restore patched files
         for path_str in reversed(patched_paths):
             if path_str in self._backups:
                 try:
                     val = self._backups[path_str]
                     text, raw = val if isinstance(val, tuple) else (val, None)
+                    p = Path(path_str)
                     if raw is not None:
-                        Path(path_str).write_bytes(raw)
+                        _atomic_write_bytes(p, raw)
                     elif text is not None:
-                        p = Path(path_str)
-                        p.write_bytes(self._expected_text_bytes(p, text))
-                except Exception:
-                    pass
+                        _atomic_write_bytes(p, self._expected_text_bytes(p, text))
+                except Exception as exc:
+                    rollback_errors.append({"path": path_str, "operation": "restore_patched", "error": str(exc)})
 
         # Restore modified files (prefer raw bytes to preserve encoding, CRLF, and BOM)
         for path_str in reversed(modified_paths):
@@ -748,26 +812,26 @@ class ChangeSet:
                 try:
                     val = self._backups[path_str]
                     text, raw = val if isinstance(val, tuple) else (val, None)
+                    p = Path(path_str)
                     if raw is not None:
-                        Path(path_str).write_bytes(raw)
+                        _atomic_write_bytes(p, raw)
                     elif text is not None:
-                        p = Path(path_str)
-                        p.write_bytes(self._expected_text_bytes(p, text))
-                except Exception:
-                    pass
+                        _atomic_write_bytes(p, self._expected_text_bytes(p, text))
+                except Exception as exc:
+                    rollback_errors.append({"path": path_str, "operation": "restore_modified", "error": str(exc)})
 
         # Restore deleted files (P0-005)
         for path_str in reversed(deleted_paths):
             if path_str in self._deleted_backups:
                 try:
                     (text, raw) = self._deleted_backups[path_str]
+                    p = Path(path_str)
                     if raw is not None:
-                        Path(path_str).write_bytes(raw)
+                        _atomic_write_bytes(p, raw)
                     elif text is not None:
-                        p = Path(path_str)
-                        p.write_bytes(self._expected_text_bytes(p, text))
-                except Exception:
-                    pass
+                        _atomic_write_bytes(p, self._expected_text_bytes(p, text))
+                except Exception as exc:
+                    rollback_errors.append({"path": path_str, "operation": "restore_deleted", "error": str(exc)})
 
         # Remove created files
         for path_str in reversed(created_paths):
@@ -775,11 +839,12 @@ class ChangeSet:
                 p = Path(path_str)
                 if p.exists():
                     p.unlink()
-            except Exception:
-                pass
+            except Exception as exc:
+                rollback_errors.append({"path": path_str, "operation": "remove_created", "error": str(exc)})
 
         # Disk changed (restored/removed files): cached snapshots are stale.
         snapshot_invalidation.bump()
+        return rollback_errors
 
     # ── Rollback ───────────────────────────────────────────────────
 
@@ -798,11 +863,11 @@ class ChangeSet:
         for path_str, backup_val in self._backups.items():
             try:
                 text, raw = backup_val if isinstance(backup_val, tuple) else (backup_val, None)
+                p = Path(path_str)
                 if raw is not None:
-                    Path(path_str).write_bytes(raw)
+                    _atomic_write_bytes(p, raw)
                 elif text is not None:
-                    p = Path(path_str)
-                    p.write_bytes(self._expected_text_bytes(p, text))
+                    _atomic_write_bytes(p, self._expected_text_bytes(p, text))
             except Exception as e:
                 result["errors"].append(f"Failed to restore {path_str}: {e}")
 
@@ -818,11 +883,11 @@ class ChangeSet:
         # Restore deleted files (P0-005 fix)
         for path_str, (text, raw) in self._deleted_backups.items():
             try:
+                p = Path(path_str)
                 if raw is not None:
-                    Path(path_str).write_bytes(raw)
+                    _atomic_write_bytes(p, raw)
                 elif text is not None:
-                    p = Path(path_str)
-                    p.write_bytes(self._expected_text_bytes(p, text))
+                    _atomic_write_bytes(p, self._expected_text_bytes(p, text))
             except Exception as e:
                 result["errors"].append(f"Failed to restore deleted {path_str}: {e}")
 
@@ -938,8 +1003,9 @@ class ChangeSet:
             if patch.line_start is not None and patch.line_end is not None:
                 del lines[patch.line_start - 1 : patch.line_end]
 
-        patch.file.write_bytes(
-            self._expected_text_bytes(patch.file, "\n".join(lines), raw_orig=raw)
+        _atomic_write_bytes(
+            patch.file,
+            self._expected_text_bytes(patch.file, "\n".join(lines), raw_orig=raw),
         )
 
     # ── Serialization ──────────────────────────────────────────────

@@ -40,7 +40,7 @@
 **必须同时满足以下 5 条，缺一不可：**
 
 1. **前置声明（可核实）** —— 动手前说明：
-   - 「已查 `capabilities.yaml`（当前 32 个能力），无覆盖能力」；
+   - 「已查 `capabilities.yaml`（当前 33 个能力），无覆盖能力」；
    - 拟改文件、改动意图、预期行为影响；
    - 并取得用户确认。
    > 禁止只写「CADE 无此能力」这类**无法核实**的理由。理由必须能被当场证伪，
@@ -120,11 +120,13 @@
    无匹配声明才拦截）。~~ **已实现（2026-10-21）**，见第 4 节与第 6 节。
    实现选择的声明载体是 **commit message trailer**（而非强制单独的声明文件），
    正是因为单独的声明文件会误伤人工编辑：人不会为了改一行 `.cpp` 先去写一个 JSON。
-2. **CADE 逻辑编辑能力**：为 CADE 增加手写代码合法编辑入口
-   （开 ChangeSet + 备份 + 回滚点 + 登记）。此为**治本**方案；
-   补齐后，「走 CADE」才第一次真正可行，第 3 节的例外通道即可收窄甚至取消。
-   当前 `--bless cade` 已能接受 CADE 备份 manifest 作为凭据，但来源仍是
-   「事后登记」而非「CADE 自己改的」，两者不可混为一谈。
+2. **CADE 逻辑编辑能力（CLI 已实现，MCP 暂不单列入口）**：
+   `edit_logic` 已登记进 `capabilities.yaml`（当前 33 个能力），统一通过
+   `python <SKILL_ROOT>/skills/cade.py edit-logic --file <path> --reason "<why>" [--content-file <f>] [--workspace ws]`
+   调用（MCP 入口仍保持 `develop` / `analyze` / `repair`）：
+   - **传 `--content-file`（受控写入）**：静态校验 + GBK 保护 + `ChangeSet` 原子写入与回滚点 + 自动签署意图（字节完全一致时返回 `unchanged` 跳过落盘）；
+   - **不传 `--content-file`（事后登记）**：保留严格解码与校验，跳过 `ChangeSet.apply()`，仅建只读备份 manifest 并签署意图（返回 `registered`、`written=False`）。
+   二者语义不同，不得混为一谈；第 3 节的例外通道仅在确实无法通过 `edit-logic --content-file` 或既有生成器/修复器完成时使用。
 
 ## 6. 意图闸门：安装与声明
 

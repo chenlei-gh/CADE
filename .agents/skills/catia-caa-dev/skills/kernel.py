@@ -34,13 +34,24 @@ import re
 import time
 
 logger = logging.getLogger("cade.kernel")
-from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from utils import read_text_strict
+from kernel_policy import (  # noqa: F401 — re-exported for backward compatibility
+    ALLOWED_BUILD_OPTIONS,
+    KernelMode,
+    KernelResult,
+    KernelState,
+    ModePolicy,
+    POLICIES,
+    _FAILED_ACTION_STATUSES,
+    _OK_EXECUTION_STATUSES,
+    _action_kernel_dict,
+    _normalize_action_outcome,
+    compute_plan_digest,
+)
 
 # Kernel execution telemetry — append-only JSONL, same shape as build_gate's
 # log so monthly stats can answer "where does the agent fail/rework most?"
@@ -70,125 +81,8 @@ def _log_kernel(record: dict) -> None:
         pass
 
 
-# ─── Enums ────────────────────────────────────────────────────────
-
-
-class KernelMode(Enum):
-    """Public API mode — determines execution policy"""
-    DEVELOP = "develop"    # Creates/modifies files, auto-applies (backup+rollback safety)
-    ANALYZE = "analyze"    # Read-only, never writes
-    REPAIR = "repair"      # May modify with rollback safety
-
-
-class KernelState(Enum):
-    """Internal state machine states"""
-    IDLE = "idle"
-    CLARIFYING = "clarifying"
-    PLANNING = "planning"
-    GENERATING = "generating"
-    VERIFYING = "verifying"
-    REPAIRING = "repairing"
-    COMPLETED = "completed"
-    FAILED = "failed"
-
-
-# ─── Policy ───────────────────────────────────────────────────────
-
-
-class ModePolicy:
-    """Execution policy for each mode"""
-
-    READ_ONLY: bool
-    NEEDS_PREVIEW: bool
-    NEEDS_CONFIRM: bool
-    NEEDS_ROLLBACK: bool
-    AUTO_APPLY: bool
-
-    def __init__(self, read_only: bool, needs_preview: bool,
-                 needs_confirm: bool, needs_rollback: bool, auto_apply: bool):
-        self.READ_ONLY = read_only
-        self.NEEDS_PREVIEW = needs_preview
-        self.NEEDS_CONFIRM = needs_confirm
-        self.NEEDS_ROLLBACK = needs_rollback
-        self.AUTO_APPLY = auto_apply
-
-
-POLICIES = {
-    KernelMode.DEVELOP: ModePolicy(
-        # Auto-applies with backup/rollback safety (same model as REPAIR).
-        # A ChangeSet is still generated first (needs_preview stays True so
-        # callers can inspect result["apply_result"]["preview"] after the
-        # fact), but nothing is left sitting in "pending" state — see
-        # _execute_develop_plan()/_apply_changeset_dict().
-        read_only=False, needs_preview=True, needs_confirm=False,
-        needs_rollback=True, auto_apply=True,
-    ),
-    KernelMode.ANALYZE: ModePolicy(
-        read_only=True, needs_preview=False, needs_confirm=False,
-        needs_rollback=False, auto_apply=True,
-    ),
-    KernelMode.REPAIR: ModePolicy(
-        read_only=False, needs_preview=True, needs_confirm=False,
-        needs_rollback=True, auto_apply=True,
-    ),
-}
-
-
-# ─── Data ─────────────────────────────────────────────────────────
-
-
-@dataclass
-class KernelResult:
-    """Standard result from any kernel execution"""
-    status: str  # "ok" | "needs_clarification" | "pending" | "error" | "fixed" | "no_issues" | "not_applicable"
-    mode: str = ""
-    state: str = ""
-    message: str = ""
-    data: Dict[str, Any] = field(default_factory=dict)
-
-    def to_dict(self) -> dict:
-        d = {"status": self.status, "mode": self.mode, "message": self.message}
-        if self.state:
-            d["state"] = self.state
-        d["data"] = self.data
-        d.update(self.data)
-        return {k: v for k, v in d.items() if v is False or v}  # strip empty but keep boolean False
-
-
-def compute_plan_digest(plan: dict) -> str:
-    """Compute the canonical consistency digest of an ExecutionPlan.
-
-    Covers version, action, workspace_root, parameters, and file_preconditions.
-    command_preview and preflight are strictly excluded from the digest.
-    """
-    import hashlib
-    import json
-    from pathlib import Path
-
-    ws_norm = Path(plan.get("workspace_root", "")).resolve().as_posix().lower()
-    canonical = {
-        "version": plan.get("version", 1),
-        "action": plan.get("action", ""),
-        "workspace_root": ws_norm,
-        "parameters": plan.get("parameters", {}),
-        "file_preconditions": plan.get("file_preconditions", {}),
-    }
-    dumped = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return f"sha256:{hashlib.sha256(dumped).hexdigest()}"
-
-
-# NOTE: '-n' is rejected by B28 mkmk as an illegal option, and '-c' is
-# undocumented/unverified. Use '-a -nobuild' for dry-run and '-a -u' to reset
-# persistent compile options.
-ALLOWED_BUILD_OPTIONS = {
-    "-u -a",
-    "-a",
-    "-a -u",
-    "-a -g",
-    "-a -nobuild",
-    "-u",
-    "-g",
-}
+# Enums, ModePolicy, POLICIES, KernelResult, compute_plan_digest, and R01
+# outcome normalizers live in ``kernel_policy.py`` and are re-exported above.
 
 
 # ─── Kernel ───────────────────────────────────────────────────────
@@ -633,7 +527,9 @@ class Kernel:
             except ImportError:
                 pass
 
-        # ── Path 0.2: CATIA Launch for Viewing (Read-only observation) ──
+        # ── Path 0.2: CATIA Launch Request under read-only analyze (R03) ──
+        # analyze() is strictly read-only: probe process state instead of
+        # launching CNEXT.exe, and direct the caller to develop() for launch.
         start_kws = (
             "start catia", "launch catia", "run catia", "open catia",
             "start cnext", "launch cnext", "open cnext",
@@ -645,13 +541,31 @@ class Kernel:
         ):
             if not any(k in request_lower for k in ("stop", "kill", "停止", "关闭", "dev", "build", "编译", "构建", "macro", "batch", "catbatch", "宏", "批处理")):
                 try:
-                    from run import start_catia_runtime
-                    r = start_catia_runtime(workspace_path=str(self.workspace_root), entrypoint="kernel", orchestrated_by_kernel=True)
-                    self._state = KernelState.COMPLETED
-                    return KernelResult(status="ok", mode="analyze", state=self._state.value,
-                        message="CATIA started for viewing.", data=r if isinstance(r, dict) else {}).to_dict()
+                    from run import check_catia_running
+                    probe = check_catia_running()
                 except ImportError:
-                    pass
+                    probe = {"status": "unknown", "running": False}
+                running = isinstance(probe, dict) and (probe.get("status") == "running" or bool(probe.get("running")))
+                probe_data = dict(probe) if isinstance(probe, dict) else {"raw": str(probe)}
+                probe_data["read_only"] = True
+                probe_data["side_effect_performed"] = False
+                probe_data["action_required"] = None if running else "develop"
+                probe_data["suggestion"] = (
+                    "CATIA is already running."
+                    if running
+                    else "analyze() is read-only and did not launch CATIA. Call develop('start catia') to launch."
+                )
+                # Rename inner status so KernelResult.to_dict() does not overwrite top-level status.
+                if "status" in probe_data:
+                    probe_data["runtime_status"] = probe_data.pop("status")
+                self._state = KernelState.COMPLETED
+                return KernelResult(
+                    status="ok",
+                    mode="analyze",
+                    state=self._state.value,
+                    message=probe_data["suggestion"],
+                    data=probe_data,
+                ).to_dict()
 
         # ── Path 0.3: Form Feature / Tool Object Runtime Verification (MFF Phase 4) ──
         verify_mff_kws = (
@@ -3264,11 +3178,19 @@ class Kernel:
             res = run_catia_macro(
                 str(target_macro_file), workspace_path=str(self.workspace_root)
             )
-            return {
-                "status": "ok" if res.get("status") not in ("error", "timeout", "failed") else "error",
-                "message": res.get("message", "Macro executed"),
-                "data": res,
+            is_ok, exec_obj, verif_obj, msg = _normalize_action_outcome(
+                res, default_ok_msg="Macro executed"
+            )
+            ret = {
+                "status": "ok" if is_ok else "error",
+                "message": msg,
+                "data": res if isinstance(res, dict) else {},
             }
+            if exec_obj is not None:
+                ret["execution"] = exec_obj
+            if verif_obj is not None:
+                ret["verification"] = verif_obj
+            return ret
 
         elif action == "batch":
             batch_script = params.get("batch_script")
@@ -3287,12 +3209,19 @@ class Kernel:
                 batch_script=str(target_script) if target_script is not None else None,
                 workspace_path=str(self.workspace_root),
             )
-            is_ok = res.get("status") not in ("error", "timeout", "failed") if isinstance(res, dict) else False
-            return {
+            is_ok, exec_obj, verif_obj, msg = _normalize_action_outcome(
+                res, default_ok_msg="Batch executed"
+            )
+            ret = {
                 "status": "ok" if is_ok else "error",
-                "message": res.get("message", "Batch executed") if isinstance(res, dict) else "Batch executed",
+                "message": msg,
                 "data": res if isinstance(res, dict) else {},
             }
+            if exec_obj is not None:
+                ret["execution"] = exec_obj
+            if verif_obj is not None:
+                ret["verification"] = verif_obj
+            return ret
 
         elif action == "caa_batch":
             # Descriptor-driven CATBatch run. Paths are confined to the
@@ -3321,12 +3250,21 @@ class Kernel:
                 timeout=timeout,
                 dry_run=dry_run,
             )
-            is_ok = res.get("status") in ("success", "dry_run")
-            return {
+            is_ok, exec_obj, verif_obj, msg = _normalize_action_outcome(
+                res,
+                allowed_statuses=("success", "dry_run"),
+                default_ok_msg="CAA batch completed",
+            )
+            ret = {
                 "status": "ok" if is_ok else "error",
-                "message": res.get("message", "CAA batch completed"),
-                "data": res,
+                "message": msg,
+                "data": res if isinstance(res, dict) else {},
             }
+            if exec_obj is not None:
+                ret["execution"] = exec_obj
+            if verif_obj is not None:
+                ret["verification"] = verif_obj
+            return ret
 
         elif action == "runtime_view":
             # Kernel's runtime_view action is a BUILD action (create/mkCreateRuntimeView),
@@ -4541,531 +4479,5 @@ class Kernel:
 
     def _handle_build_run(self, request: str, preview: bool = False) -> Optional[dict]:
         """Route build, run, setup, version, doc, and prerequisite operations. Returns None if no match."""
-        import re
-        self._state = KernelState.GENERATING
-        request_lower = request.lower()
-        request_compact = re.sub(r'\s+', '', request_lower)
-
-        # Build
-        try:
-            from build import incremental_build, full_build, clean_build, build_with_threads, create_runtime_view, setup_prerequisite_path
-            ws = self.workspace_root
-
-            # Setup prerequisite path (auto-link to CATIA installation)
-            if any(kw in request_lower for kw in (
-                "setup prereq", "setup workspace", "init workspace",
-                "配置前置条件", "设置前置条件", "初始化工作区",
-            )):
-                if preview:
-                    plan = {
-                        "type": "execution_plan",
-                        "version": 1,
-                        "action": "setup_prerequisites",
-                        "workspace_root": str(self.workspace_root),
-                        "parameters": {},
-                        "command_preview": "setup_prerequisite_path",
-                        "preflight": {"workspace_valid": bool(self.workspace_root.exists())},
-                        "planned_steps": ["setup_prerequisites"],
-                        "file_preconditions": {},
-                    }
-                    plan["plan_digest"] = compute_plan_digest(plan)
-                    self._state = KernelState.COMPLETED
-                    return KernelResult(
-                        status="pending_execution", mode="develop", state=self._state.value,
-                        message="Execution plan generated for action 'setup_prerequisites'. Explicit authorization required via develop(execute_plan=...).",
-                        data={"execute_plan": plan, "preview": True},
-                    ).to_dict()
-                r = setup_prerequisite_path(ws)
-                self._state = KernelState.COMPLETED
-                return KernelResult(status=r.get("status", "ok"), mode="develop", state=self._state.value,
-                    message="Workspace prerequisites configured.", data=r if isinstance(r, dict) else {}).to_dict()
-
-            _is_develop_construct_req = any(
-                t in request_lower
-                for t in (
-                    "form feature", "tool object", "custom tool",
-                    "实体特征", "工具对象", "自定义工具",
-                    "create ", "generate ", "develop ",
-                    "创建", "生成", "开发",
-                )
-            )
-            if (
-                not _is_develop_construct_req
-                and (
-                    re.search(r'\b(?:re)?build\b', request_lower)
-                    or any(kw in request_lower for kw in ("compile", "mkmk", "编译", "构建", "重编"))
-                )
-                and not (
-                    any(k in request_lower for k in ("run", "start", "launch", "运行", "启动"))
-                    and not any(t in request_lower for t in ("command", "dialog", "命令", "对话框"))
-                )
-            ):
-                n = int(re.search(r'(\d+)\s*thread', request_lower).group(1)) if re.search(r'(\d+)\s*thread', request_lower) else 8
-                is_full = "full" in request_lower or "全量" in request_lower or "rebuild" in request_lower or "重新编译" in request_lower or "重编" in request_lower
-                is_clean = "clean" in request_lower or "清理" in request_lower
-                is_debug = "debug" in request_lower or "调试" in request_lower
-                options = "-a -g" if is_debug else ("-a" if is_full else ("-a -u" if is_clean else "-u -a"))
-
-                # Extract explicit *.m module target (build_workspace only scopes *.m, not *.edu)
-                mod_m = re.search(r'(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*\.m)(?![A-Za-z0-9_])', request)
-                target_module = mod_m.group(1) if mod_m else None
-                fw_m = re.search(r'(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]*\.edu)(?![A-Za-z0-9_])', request)
-                req_fw = fw_m.group(1) if (fw_m and not target_module) else None
-
-                if preview:
-                    preflight = {
-                        "workspace_valid": bool(self.workspace_root.exists()),
-                        "catia_not_running": True,
-                    }
-                    if req_fw:
-                        preflight["requested_framework"] = req_fw
-                    cmd_preview = f"mkmk {options}" + (f" ({target_module})" if target_module else "")
-                    plan = {
-                        "type": "execution_plan",
-                        "version": 1,
-                        "action": "build",
-                        "workspace_root": str(self.workspace_root),
-                        "parameters": {
-                            "options": options,
-                            "target_module": target_module,
-                            "skip_gate": False,
-                        },
-                        "command_preview": cmd_preview,
-                        "preflight": preflight,
-                        "planned_steps": [
-                            "verify_env", "check_catia_lock", "ensure_identity_cards",
-                            "setup_prerequisites", "mkmk", "verify_build", "sync_runtime_view"
-                        ],
-                        "file_preconditions": {},
-                    }
-                    plan["plan_digest"] = compute_plan_digest(plan)
-                    self._state = KernelState.COMPLETED
-                    return KernelResult(
-                        status="pending_execution", mode="develop", state=self._state.value,
-                        message=f"Execution plan generated for action 'build'. Explicit authorization required via develop(execute_plan=...).",
-                        data={"execute_plan": plan, "preview": True},
-                    ).to_dict()
-
-                build_kwargs = {"entrypoint": "kernel", "orchestrated_by_kernel": True}
-                if target_module:
-                    build_kwargs["target_module"] = target_module
-                r = (full_build(ws, **build_kwargs) if is_full else
-                     clean_build(ws, **build_kwargs) if is_clean else
-                     build_with_threads(ws, n, **build_kwargs) if "thread" in request_lower else
-                     incremental_build(ws, **build_kwargs))
-                self._state = KernelState.COMPLETED
-                return KernelResult(status="ok", mode="develop", state=self._state.value,
-                    message=r.get("message", "Build complete."), data=r if isinstance(r, dict) else {}).to_dict()
-
-            if any(kw in request_lower for kw in ("runtime view", "runtimeview", "运行时视图", "运行视图")):
-                if preview:
-                    plan = {
-                        "type": "execution_plan",
-                        "version": 1,
-                        "action": "runtime_view",
-                        "workspace_root": str(self.workspace_root),
-                        "parameters": {},
-                        "command_preview": "create_runtime_view",
-                        "preflight": {"workspace_valid": bool(self.workspace_root.exists())},
-                        "planned_steps": ["sync_runtime_view"],
-                        "file_preconditions": {},
-                    }
-                    plan["plan_digest"] = compute_plan_digest(plan)
-                    self._state = KernelState.COMPLETED
-                    return KernelResult(
-                        status="pending_execution", mode="develop", state=self._state.value,
-                        message="Execution plan generated for action 'runtime_view'. Explicit authorization required via develop(execute_plan=...).",
-                        data={"execute_plan": plan, "preview": True},
-                    ).to_dict()
-                r = create_runtime_view(ws)
-                self._state = KernelState.COMPLETED
-                return KernelResult(status="ok", mode="develop", state=self._state.value,
-                    message="Runtime view created.", data=r if isinstance(r, dict) else {}).to_dict()
-        except ImportError:
-            pass
-
-        # Clean build artifacts (Objects dirs)
-        if (
-            not any(kw in request_lower for kw in ("build", "rebuild", "compile", "编译", "构建"))
-            and (
-                (re.search(r'\bclean\b', request_lower) and any(kw in request_lower for kw in ("workspace", "objects", "artifacts", "obj")) )
-                or any(kw in request_lower for kw in ("清理工作区", "清除构建", "清理编译", "清空objects", "清理objects", "清理构建产物"))
-                or request_lower.strip() in ("clean", "清理")
-            )
-        ):
-            try:
-                from clean import clean_workspace
-                r = clean_workspace(self.workspace_root, dry_run=preview)
-                self._state = KernelState.COMPLETED
-                if preview:
-                    preview_data = (
-                        {k: v for k, v in r.items() if k not in ("status", "message")}
-                        if isinstance(r, dict) else {}
-                    )
-                    preview_data["preview"] = True
-                    return KernelResult(
-                        status="preview", mode="develop", state=self._state.value,
-                        message="Preview: clean_workspace(dry_run=True) executed (no files deleted).",
-                        data=preview_data,
-                    ).to_dict()
-                return KernelResult(
-                    status=r.get("status", "ok") if isinstance(r, dict) else "ok",
-                    mode="develop", state=self._state.value,
-                    message=r.get("message", "Workspace cleaned.") if isinstance(r, dict) else "Workspace cleaned.",
-                    data=r if isinstance(r, dict) else {},
-                ).to_dict()
-            except ImportError:
-                pass
-
-        # Icon Generation / Deployment
-        icon_parsed = self._parse_icon_request(request, allow_noun_only=False)
-        if icon_parsed is not None:
-            return self._build_icon_result(icon_parsed, preview=preview)
-
-        # Run
-        try:
-            from run import start_catia_runtime, stop_catia, check_catia_running, run_catia_macro, run_catia_batch
-
-            # Status check (read-only probe: executes directly even in preview mode)
-            status_kws = (
-                "catia running", "check catia", "check if catia", "is catia running",
-                "catia是否运行", "catia是否在运行", "catia在运行吗", "catia运行状态",
-                "查catia状态", "查看catia状态", "检查catia状态", "catia进程",
-            )
-            if any(kw in request_lower for kw in status_kws):
-                r = check_catia_running()
-                self._state = KernelState.COMPLETED
-                return KernelResult(status="ok", mode="develop", state=self._state.value,
-                    message=r.get("status", "checked") if isinstance(r, dict) else str(r),
-                    data=r if isinstance(r, dict) else {}).to_dict()
-
-            stop_kws = ("stopcatia", "killcatia", "停止catia", "关闭catia", "杀掉catia", "结束catia")
-            if any(kw in request_compact for kw in stop_kws):
-                force_val = True if ("force" in request_lower or "kill" in request_lower or "强制" in request_lower) else False
-                if preview:
-                    plan = {
-                        "type": "execution_plan",
-                        "version": 1,
-                        "action": "stop_catia",
-                        "workspace_root": str(self.workspace_root),
-                        "parameters": {"force": force_val},
-                        "command_preview": f"stop_catia(force={force_val})",
-                        "preflight": {},
-                        "planned_steps": ["check_catia_running", "terminate_cnext"],
-                        "file_preconditions": {},
-                    }
-                    plan["plan_digest"] = compute_plan_digest(plan)
-                    self._state = KernelState.COMPLETED
-                    return KernelResult(
-                        status="pending_execution", mode="develop", state=self._state.value,
-                        message="Execution plan generated for action 'stop_catia'. Explicit authorization required via develop(execute_plan=...).",
-                        data={"execute_plan": plan, "preview": True},
-                    ).to_dict()
-                r = stop_catia(force=force_val, entrypoint="kernel", orchestrated_by_kernel=True)
-                self._state = KernelState.COMPLETED
-                return KernelResult(status="ok", mode="develop", state=self._state.value,
-                    message="CATIA stopped.", data=r if isinstance(r, dict) else {}).to_dict()
-
-            # Dev: build + run in one step. Word-boundary match: a bare
-            # substring test ("dev" in request) hijacked any request merely
-            # containing "dev" ("develop a dialog", "DeviceCmd") into a
-            # mkmk build + CATIA launch before intent detection could run.
-            if (
-                re.search(r"(?<![.\w])dev(?![.\w])", request_lower)
-                or (
-                    any(k in request_lower for k in ("build", "compile", "编译", "构建"))
-                    and any(k in request_lower for k in ("run", "start", "launch", "运行", "启动"))
-                )
-            ) and not any(t in request_lower for t in (
-                "command", "dialog", "panel", "workbench", "macro", "batch", "catbatch",
-                "命令", "对话框", "面板", "工作台", "宏", "批处理",
-            )):
-                if preview:
-                    plan = {
-                        "type": "execution_plan",
-                        "version": 1,
-                        "action": "dev",
-                        "workspace_root": str(self.workspace_root),
-                        "parameters": {},
-                        "command_preview": "mkmk -u -a && start_catia_runtime",
-                        "preflight": {
-                            "workspace_valid": bool(self.workspace_root.exists()),
-                            "catia_not_running": True,
-                        },
-                        "planned_steps": ["verify_env", "check_catia_lock", "mkmk", "sync_runtime_view", "launch_cnext"],
-                        "file_preconditions": {},
-                    }
-                    plan["plan_digest"] = compute_plan_digest(plan)
-                    self._state = KernelState.COMPLETED
-                    return KernelResult(
-                        status="pending_execution", mode="develop", state=self._state.value,
-                        message="Execution plan generated for action 'dev'. Explicit authorization required via develop(execute_plan=...).",
-                        data={"execute_plan": plan, "preview": True},
-                    ).to_dict()
-                from build import incremental_build
-                r_build = incremental_build(self.workspace_root, entrypoint="kernel", orchestrated_by_kernel=True)
-                r_run = start_catia_runtime(workspace_path=str(self.workspace_root), entrypoint="kernel", orchestrated_by_kernel=True) if r_build.get("status") == "success" else None
-                self._state = KernelState.COMPLETED
-                return KernelResult(status="ok", mode="develop", state=self._state.value,
-                    message=f"Build: {r_build.get('message','')}; Run: {r_run.get('message','')}" if r_run else r_build.get('message',''),
-                    data={"build": r_build, "run": r_run}).to_dict()
-
-            start_kws = (
-                "startcatia", "launchcatia", "runcatia", "opencatia",
-                "startcnext", "launchcnext", "opencnext",
-                "启动catia", "打开catia", "开catia", "启动软件", "打开软件",
-                "查看catia", "开启catia", "运行catia",
-            )
-            is_start_request = any(kw in request_compact for kw in start_kws) or (
-                "catia" in request_lower and any(act in request_lower for act in ("启动", "打开", "运行", "开启", "查看", "start", "launch", "open"))
-            )
-            if is_start_request:
-                # 纯启动查看意图（如“打开CATIA”、“启动CATIA查看”、“查看一下”）：非破坏性且幂等，直接启动，无需 preview 计划阻断
-                is_view_intent = any(kw in request_lower for kw in (
-                    "查看", "看", "观察", "浏览", "view", "inspect", "observe", "打开", "open", "我要查看", "看一下"
-                ))
-                if preview and not is_view_intent:
-                    plan = {
-                        "type": "execution_plan",
-                        "version": 1,
-                        "action": "start_catia",
-                        "workspace_root": str(self.workspace_root),
-                        "parameters": {"env_name": None, "wait_for_exit": False},
-                        "command_preview": "start_catia_runtime",
-                        "preflight": {"catia_not_running": True},
-                        "planned_steps": ["verify_env", "check_catia_running", "launch_cnext"],
-                        "file_preconditions": {},
-                    }
-                    plan["plan_digest"] = compute_plan_digest(plan)
-                    self._state = KernelState.COMPLETED
-                    return KernelResult(
-                        status="pending_execution", mode="develop", state=self._state.value,
-                        message="Execution plan generated for action 'start_catia'. Explicit authorization required via develop(execute_plan=...).",
-                        data={"execute_plan": plan, "preview": True},
-                    ).to_dict()
-                r = start_catia_runtime(workspace_path=str(self.workspace_root), entrypoint="kernel", orchestrated_by_kernel=True)
-                self._state = KernelState.COMPLETED
-                return KernelResult(status="ok", mode="develop", state=self._state.value,
-                    message="CATIA started.", data=r if isinstance(r, dict) else {}).to_dict()
-
-            if any(kw in request_lower for kw in ("macro", "运行宏", "执行宏")):
-                m = re.search(r'((?:[\w.-]+[\\/])*[\w.-]+\.CATScript)', request, flags=re.IGNORECASE)
-                macro_name = m.group(1).replace("\\", "/") if m else "macro.CATScript"
-                if preview:
-                    ws_resolved = self.workspace_root.resolve()
-                    macro_exists = False
-                    macro_sha = None
-                    if ".." not in Path(macro_name).parts and not Path(macro_name).is_absolute():
-                        macro_path_obj = (ws_resolved / macro_name).resolve()
-                        try:
-                            macro_path_obj.relative_to(ws_resolved)
-                            if macro_path_obj.is_file():
-                                macro_exists = True
-                                import hashlib
-                                h = hashlib.sha256()
-                                with open(macro_path_obj, "rb") as f:
-                                    while chunk := f.read(65536):
-                                        h.update(chunk)
-                                macro_sha = h.hexdigest()
-                        except ValueError:
-                            pass
-                    file_preconds = {
-                        macro_name: {
-                            "exists": macro_exists,
-                            "sha256": macro_sha,
-                        }
-                    }
-                    plan = {
-                        "type": "execution_plan",
-                        "version": 1,
-                        "action": "macro",
-                        "workspace_root": str(self.workspace_root),
-                        "parameters": {"macro_path": macro_name},
-                        "command_preview": f"run_catia_macro({macro_name})",
-                        "preflight": {"macro_file_exists": macro_exists},
-                        "planned_steps": ["verify_macro_file", "check_file_baseline", "execute_macro"],
-                        "file_preconditions": file_preconds,
-                    }
-                    plan["plan_digest"] = compute_plan_digest(plan)
-                    self._state = KernelState.COMPLETED
-                    return KernelResult(
-                        status="pending_execution", mode="develop", state=self._state.value,
-                        message="Execution plan generated for action 'macro'. Explicit authorization required via develop(execute_plan=...).",
-                        data={"execute_plan": plan, "preview": True},
-                    ).to_dict()
-
-                target_macro_file = self._resolve_confined_path(macro_name)
-                if target_macro_file is None:
-                    self._state = KernelState.FAILED
-                    return KernelResult(status="error", mode="develop", state=self._state.value,
-                        message=f"macro_path traversal is forbidden or escapes workspace: {macro_name}").to_dict()
-                r = run_catia_macro(
-                    str(target_macro_file), workspace_path=str(self.workspace_root)
-                )
-                is_ok = r.get("status") not in ("error", "timeout", "failed") if isinstance(r, dict) else True
-                self._state = KernelState.COMPLETED if is_ok else KernelState.FAILED
-                return KernelResult(
-                    status="ok" if is_ok else "error", mode="develop", state=self._state.value,
-                    message=r.get("message", "Macro executed.") if isinstance(r, dict) else "Macro executed.",
-                    data=r if isinstance(r, dict) else {},
-                ).to_dict()
-
-            # CAA CATBatch (descriptor-driven *.xml) — must precede generic script batch
-            xml_m = re.search(r'((?:[\w.-]+[\\/])*[\w.-]+\.xml)', request, flags=re.IGNORECASE)
-            if (
-                any(kw in request_lower for kw in ("catbatch", "caa batch"))
-                or (any(kw in request_lower for kw in ("batch", "批处理")) and xml_m)
-            ):
-                param_file = xml_m.group(1).replace("\\", "/") if xml_m else None
-                if preview:
-                    ws_resolved = self.workspace_root.resolve()
-                    param_exists = False
-                    if param_file and ".." not in Path(param_file).parts and not Path(param_file).is_absolute():
-                        p_obj = (ws_resolved / param_file).resolve()
-                        try:
-                            p_obj.relative_to(ws_resolved)
-                            param_exists = p_obj.is_file()
-                        except ValueError:
-                            pass
-                    plan = {
-                        "type": "execution_plan",
-                        "version": 1,
-                        "action": "caa_batch",
-                        "workspace_root": str(self.workspace_root),
-                        "parameters": {"param_file": param_file or "", "dry_run": False, "timeout": 900},
-                        "command_preview": f"run_caa_batch({param_file or '<param.xml>'})",
-                        "preflight": {"param_file_exists": param_exists},
-                        "planned_steps": ["verify_param_file", "execute_catbatch"],
-                        "file_preconditions": {},
-                    }
-                    plan["plan_digest"] = compute_plan_digest(plan)
-                    self._state = KernelState.COMPLETED
-                    return KernelResult(
-                        status="pending_execution", mode="develop", state=self._state.value,
-                        message="Execution plan generated for action 'caa_batch'. Explicit authorization required via develop(execute_plan=...).",
-                        data={"execute_plan": plan, "preview": True},
-                    ).to_dict()
-                if not param_file:
-                    self._state = KernelState.FAILED
-                    return KernelResult(
-                        status="error", mode="develop", state=self._state.value,
-                        message="caa_batch requires a parameter XML file (e.g. params.xml).",
-                    ).to_dict()
-                ws_resolved = self.workspace_root.resolve()
-                param_path_obj = (ws_resolved / param_file).resolve()
-                try:
-                    if ".." in Path(param_file).parts or Path(param_file).is_absolute():
-                        raise ValueError("path escapes workspace")
-                    param_path_obj.relative_to(ws_resolved)
-                except ValueError:
-                    self._state = KernelState.FAILED
-                    return KernelResult(
-                        status="error", mode="develop", state=self._state.value,
-                        message=f"caa_batch param_file escapes workspace: {param_file}",
-                    ).to_dict()
-                from run import run_caa_batch
-                r = run_caa_batch(
-                    param_file=str(param_path_obj),
-                    workspace_path=str(self.workspace_root),
-                )
-                self._state = KernelState.COMPLETED
-                st_ok = isinstance(r, dict) and r.get("status") in ("success", "dry_run", "ok")
-                return KernelResult(
-                    status="ok" if st_ok else "error", mode="develop", state=self._state.value,
-                    message=r.get("message", "CAA batch executed.") if isinstance(r, dict) else "CAA batch executed.",
-                    data=r if isinstance(r, dict) else {},
-                ).to_dict()
-
-            if any(kw in request_lower for kw in ("batch", "批处理")):
-                script_m = re.search(r'((?:[\w.-]+[\\/])*[\w.-]+\.(?:bat|cmd|CATScript))', request, flags=re.IGNORECASE)
-                batch_script = script_m.group(1).replace("\\", "/") if script_m else None
-                if preview:
-                    preflight = {}
-                    if batch_script:
-                        ws_resolved = self.workspace_root.resolve()
-                        b_exists = False
-                        if ".." not in Path(batch_script).parts and not Path(batch_script).is_absolute():
-                            b_obj = (ws_resolved / batch_script).resolve()
-                            try:
-                                b_obj.relative_to(ws_resolved)
-                                b_exists = b_obj.is_file()
-                            except ValueError:
-                                pass
-                        preflight["batch_script_exists"] = b_exists
-                    plan = {
-                        "type": "execution_plan",
-                        "version": 1,
-                        "action": "batch",
-                        "workspace_root": str(self.workspace_root),
-                        "parameters": {"batch_script": batch_script},
-                        "command_preview": f"run_catia_batch({batch_script})" if batch_script else "run_catia_batch",
-                        "preflight": preflight,
-                        "planned_steps": ["verify_batch_file", "execute_batch"],
-                        "file_preconditions": {},
-                    }
-                    plan["plan_digest"] = compute_plan_digest(plan)
-                    self._state = KernelState.COMPLETED
-                    return KernelResult(
-                        status="pending_execution", mode="develop", state=self._state.value,
-                        message="Execution plan generated for action 'batch'. Explicit authorization required via develop(execute_plan=...).",
-                        data={"execute_plan": plan, "preview": True},
-                    ).to_dict()
-
-                target_batch_file = None
-                if batch_script:
-                    target_batch_file = self._resolve_confined_path(batch_script)
-                    if target_batch_file is None:
-                        self._state = KernelState.FAILED
-                        return KernelResult(status="error", mode="develop", state=self._state.value,
-                            message=f"batch_script traversal is forbidden or escapes workspace: {batch_script}").to_dict()
-                r = run_catia_batch(
-                    batch_script=str(target_batch_file) if target_batch_file is not None else None,
-                    workspace_path=str(self.workspace_root),
-                )
-                is_ok = r.get("status") not in ("error", "timeout", "failed") if isinstance(r, dict) else True
-                self._state = KernelState.COMPLETED if is_ok else KernelState.FAILED
-                return KernelResult(
-                    status="ok" if is_ok else "error", mode="develop", state=self._state.value,
-                    message=r.get("message", "Batch executed.") if isinstance(r, dict) else "Batch executed.",
-                    data=r if isinstance(r, dict) else {},
-                ).to_dict()
-        except ImportError:
-            pass
-
-        # Setup / Version / Docs / Prereq
-        if any(kw in request_lower for kw in ("setup", "configure", "environment", "detect catia")):
-            try:
-                from env import CAAEnvironment
-                env = CAAEnvironment(); env.load_config()
-                info = env.get_info()
-                self._state = KernelState.COMPLETED
-                return KernelResult(status="ok", mode="develop", state=self._state.value,
-                    message=f"CATIA: {info.get('catia_version', 'unknown')}", data=info).to_dict()
-            except ImportError:
-                pass
-        if "version" in request_lower:
-            self._state = KernelState.COMPLETED
-            return KernelResult(status="ok", mode="develop", state=self._state.value,
-                message="CADE v3.2.1", data={"version": "3.2.1"}).to_dict()
-        if any(kw in request_lower for kw in ("docs", "documentation", "generate doc", "生成文档", "导出文档")):
-            if preview:
-                self._state = KernelState.COMPLETED
-                return KernelResult(
-                    status="preview", mode="develop", state=self._state.value,
-                    message="Preview: documentation would be generated (not executed).",
-                    data={"preview": True, "action": "generate_docs", "workspace_root": str(self.workspace_root)},
-                ).to_dict()
-            try:
-                from docgen import generate_all
-                generate_all(str(self.workspace_root))
-            except ImportError:
-                pass
-            self._state = KernelState.COMPLETED
-            return KernelResult(status="ok", mode="develop", state=self._state.value,
-                message="Documentation generated.").to_dict()
-        if "prereq" in request_lower or "prerequisite" in request_lower or "前置条件" in request_lower:
-            self._state = KernelState.COMPLETED
-            return KernelResult(status="ok", mode="develop", state=self._state.value,
-                message="Prerequisites: use 'cade prereq' CLI for full management.").to_dict()
-
-        return None
+        from kernel_build_run import handle_build_run
+        return handle_build_run(self, request, preview=preview)

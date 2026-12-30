@@ -88,6 +88,20 @@ def compress_observation(obj: Any) -> Any:
     return obj
 
 
+_FAILED_EXECUTION_STATUSES = ("error", "failed", "timeout")
+
+
+def _substatus_failed(d: dict) -> bool:
+    """True when structured execution/verification sub-objects report failure."""
+    exec_obj = d.get("execution")
+    if isinstance(exec_obj, dict) and exec_obj.get("status") in _FAILED_EXECUTION_STATUSES:
+        return True
+    verif_obj = d.get("verification")
+    if isinstance(verif_obj, dict) and verif_obj.get("status") == "failed":
+        return True
+    return False
+
+
 def optimize(result: Any, mode: str = "auto") -> dict:
     """
     Progressive output for AI consumption.
@@ -115,7 +129,8 @@ def optimize(result: Any, mode: str = "auto") -> dict:
                     d.get("status") not in ("ok", "success", "stopped", "not_running",
                                              "pending", "no_issues", "fixed") or
                     d.get("status") == "needs_clarification" or
-                    _has_errors_in_diagnostics(d))
+                    _has_errors_in_diagnostics(d) or
+                    _substatus_failed(d))
     if needs_detail:
         raw_detail = _extract_level2(d)
         level1["detail"] = compress_observation(raw_detail) if raw_detail else raw_detail
@@ -148,6 +163,8 @@ _PASSTHROUGH_KEYS = (
     "rollback_id",         # undo handle for an applied ChangeSet
     "next_steps",          # ordered recovery actions after a negative verdict
     "gate_warnings",       # non-blocking build_gate warnings (e.g. cross-file closure)
+    "rollback_status",     # ChangeSet rollback outcome (rolled_back/rollback_partial)
+    "rollback_errors",     # paths that failed to restore during rollback
 )
 
 
@@ -195,8 +212,11 @@ def _compact_changeset(cs):
 def _extract_level1(d: dict) -> dict:
     """Extract the 'what happened in one glance' fields."""
     summary = {
-        "ok": d.get("status") in ("ok", "success", "stopped", "not_running",
-                                     "pending", "no_issues", "fixed"),
+        "ok": (
+            d.get("status") in ("ok", "success", "stopped", "not_running",
+                                "pending", "no_issues", "fixed")
+            and not _substatus_failed(d)
+        ),
         "status": d.get("status", "?"),
     }
 

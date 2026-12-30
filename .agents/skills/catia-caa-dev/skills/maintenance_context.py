@@ -64,6 +64,13 @@ class BuildRecord:
     target_module: Optional[str] = None
     association_source: str = "inferred"  # "caller" | "inferred"
     association_confidence: str = "high"  # "declared" | "high" | "low"
+    rollback_id: Optional[str] = None
+    changeset_id: Optional[str] = None
+    source_rev: Optional[str] = None
+    dll_digests: Dict[str, str] = field(default_factory=dict)
+    toolchain_flags: Dict[str, Any] = field(default_factory=dict)
+    provenance_audit_state: Optional[str] = None
+    change_link_reason: Optional[str] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -81,6 +88,13 @@ class BuildRecord:
             target_module=data.get("target_module"),
             association_source=data.get("association_source", "inferred"),
             association_confidence=data.get("association_confidence", "high"),
+            rollback_id=data.get("rollback_id"),
+            changeset_id=data.get("changeset_id"),
+            source_rev=data.get("source_rev"),
+            dll_digests=dict(data.get("dll_digests") or {}),
+            toolchain_flags=dict(data.get("toolchain_flags") or {}),
+            provenance_audit_state=data.get("provenance_audit_state"),
+            change_link_reason=data.get("change_link_reason"),
         )
 
 
@@ -531,6 +545,93 @@ def normalize_error(
     )
 
 
+def resolve_unique_change_link(
+    workspace_root: Union[str, Path],
+    target_module: str,
+    rollback_id: Optional[str] = None,
+    changeset_id: Optional[str] = None,
+) -> dict:
+    """Resolve a unique backup/changeset link for a module (read-only).
+
+    Strict non-ambiguity contract (Phase 3):
+      - If rollback_id or changeset_id is explicitly provided, returns it directly
+        as caller-declared (`reason='declared'`).
+      - Otherwise scans `<workspace>/.cade/backups/*/manifest.json` for manifests
+        touching `target_module`.
+      - Auto-links ONLY when exactly ONE manifest matches.
+      - Zero matches -> `rollback_id=None`, `reason='no_matching_change_manifest'`.
+      - Multiple matches -> `rollback_id=None`, `reason='ambiguous_multiple_change_manifests'`.
+    """
+    if rollback_id or changeset_id:
+        return {
+            "rollback_id": rollback_id,
+            "changeset_id": changeset_id,
+            "reason": "declared",
+            "candidate_count": 1,
+        }
+    ws = Path(workspace_root).resolve()
+    backups_dir = ws / ".cade" / "backups"
+    if not backups_dir.is_dir():
+        return {
+            "rollback_id": None,
+            "changeset_id": None,
+            "reason": "no_matching_change_manifest",
+            "candidate_count": 0,
+        }
+    mod_clean = target_module.removesuffix(".m").lower()
+    matches: List[dict] = []
+    for manifest_path in sorted(backups_dir.glob("*/manifest.json")):
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        files = data.get("files") or data.get("backed_up_files") or []
+        file_list: List[str] = []
+        if isinstance(files, list):
+            for item in files:
+                if isinstance(item, str):
+                    file_list.append(item)
+                elif isinstance(item, dict):
+                    p = item.get("path") or item.get("file") or item.get("target")
+                    if p:
+                        file_list.append(str(p))
+        elif isinstance(files, dict):
+            file_list.extend(str(k) for k in files.keys())
+        touched = False
+        for fp in file_list:
+            norm = fp.replace("\\", "/").lower()
+            if f"/{mod_clean}.m/" in norm or norm.startswith(f"{mod_clean}.m/"):
+                touched = True
+                break
+        if touched:
+            matches.append({
+                "rollback_id": data.get("backup_id") or data.get("rollback_id") or manifest_path.parent.name,
+                "changeset_id": data.get("changeset_id"),
+            })
+    if len(matches) == 1:
+        return {
+            "rollback_id": matches[0]["rollback_id"],
+            "changeset_id": matches[0]["changeset_id"],
+            "reason": "unique_manifest_match",
+            "candidate_count": 1,
+        }
+    if len(matches) > 1:
+        return {
+            "rollback_id": None,
+            "changeset_id": None,
+            "reason": "ambiguous_multiple_change_manifests",
+            "candidate_count": len(matches),
+        }
+    return {
+        "rollback_id": None,
+        "changeset_id": None,
+        "reason": "no_matching_change_manifest",
+        "candidate_count": 0,
+    }
+
+
 def attach_build_result(
     workspace_root: Union[str, Path],
     build_result: dict,
@@ -642,6 +743,20 @@ def attach_build_result(
             association_source = "caller" if target_module else "inferred"
             association_confidence = "low"
 
+        dll_digests: Dict[str, str] = {}
+        for d in build_result.get("verification", {}).get("dlls", []) or []:
+            if isinstance(d, dict) and d.get("name") and d.get("sha256"):
+                dll_digests[str(d["name"])] = str(d["sha256"])
+
+        change_link = resolve_unique_change_link(
+            workspace_root,
+            ctx.target_module,
+            rollback_id=build_result.get("rollback_id"),
+            changeset_id=build_result.get("changeset_id"),
+        )
+        prov_audit = build_result.get("provenance_audit")
+        prov_state = prov_audit.get("audit_state") if isinstance(prov_audit, dict) else None
+
         record = BuildRecord(
             build_id=build_id,
             timestamp=datetime.now().isoformat(),
@@ -653,6 +768,13 @@ def attach_build_result(
             target_module=ctx.target_module,
             association_source=association_source,
             association_confidence=association_confidence,
+            rollback_id=change_link["rollback_id"],
+            changeset_id=change_link["changeset_id"],
+            source_rev=build_result.get("source_rev"),
+            dll_digests=dll_digests,
+            toolchain_flags=dict(build_result.get("toolchain_flags") or {}),
+            provenance_audit_state=prov_state,
+            change_link_reason=change_link["reason"],
         )
 
         ctx.build_results.append(record.to_dict())

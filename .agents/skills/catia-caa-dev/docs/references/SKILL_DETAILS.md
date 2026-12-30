@@ -960,9 +960,12 @@ python tests/test_master.py --quick
 │   ├── workspace.py                  # 工作区验证
 │   ├── workspace_rig.py              # CAA-RIG 确定性拓扑图 + Imakefile 宏展开/MD 检测
 │   ├── runtime_view.py               # Runtime View 管理
+│   ├── pack_runtime.py               # 版本化运行时交付打包与安全续接（Phase 3）
 │   ├── cade.py                       # CLI 入口 (21 命令)
 │   ├── mcp_server.py                 # MCP Server (3 Mode, v3.0)
 │   ├── kernel.py                     # Development Kernel (v3.0)
+│   ├── kernel_policy.py              # Kernel enums, policies, digest & R01 normalizers
+│   ├── kernel_build_run.py           # Build, run, macro, batch & support routing
 │   ├── lifecycle.yaml               # 能力生命周期（能不能用；防 Phantom）
 │   ├── catalog.py                    # Knowledge Catalog Index (v3.0)
 │   ├── api_registry.py               # API 白名单注册表（知识库驱动）

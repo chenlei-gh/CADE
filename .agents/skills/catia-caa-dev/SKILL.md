@@ -298,7 +298,7 @@ AI 只知道 3 个 Mode:
 
 | 规则 | 说明 |
 |------|------|
-| 🚀 **启停与检查 CATIA：零探索、严禁裸跑 tasklist** | **查状态**：调 `analyze(request="查看CATIA运行状态")` 或 `from run import check_catia_running` 或 CLI `cade run --status`。**严禁**在 shell/Git Bash 裸跑 `tasklist /FI ...`（Git Bash 会把 `/` 开头的参数强转为路径如 `C:/Program Files/Git/FI` 引发无效参数崩溃）。**启动查看**：用户说"打开CATIA"、"启动CATIA"、"查看CATIA"时，直接调 `develop()` 或 `analyze()`，Kernel 保证零 preview 阻断秒级启动并挂载工作区；**严禁**在源码中翻找启动函数，**严禁**裸跑 `CNEXT.exe`（不挂 Runtime View 无法加载自定义 CAA DLL）。 |
+| 🚀 **启停与检查 CATIA：零探索、严禁裸跑 tasklist** | **查状态**：调 `analyze(request="查看CATIA运行状态")` 或 `from run import check_catia_running` 或 CLI `cade run --status`（`analyze()` 严格只读探测状态，永不启动 CATIA）。**严禁**在 shell/Git Bash 裸跑 `tasklist /FI ...`（Git Bash 会把 `/` 开头的参数强转为路径如 `C:/Program Files/Git/FI` 引发无效参数崩溃）。**启动查看**：用户说"打开CATIA"、"启动CATIA"、"查看CATIA"时，调用 `develop()`（且 `preview=True` 仅返回 `pending_execution`、零进程副作用，正式启动需 `preview=False`），挂载工作区 Runtime View；**严禁**在源码中翻找启动函数，**严禁**裸跑 `CNEXT.exe`（不挂 Runtime View 无法加载自定义 CAA DLL）。 |
 | 🎯 **MCP 只有 3 个工具** | **MCP 面**只暴露三个 kernel 模式：`develop`（创建/生成）、`analyze`（查询/诊断）、`repair`（修复/重构）。CLI 面另有 `build.py`/`cade.py` 等入口，见 [`capabilities.yaml`](capabilities.yaml) 的 bindings。 |
 | 🔌 **有 MCP 用 MCP，没有就走 CLI** | 配置了 CADE MCP 时所有功能通过 MCP 工具调用（响应已自动 Token 优化）。**当前环境没有 MCP 时**，按 [`capabilities.yaml`](capabilities.yaml) 的 `cli`/`python` binding 用**绝对路径**直跑——例如编译 = `python <SKILL_ROOT>/skills/build.py <workspace>`，修复 = `python <SKILL_ROOT>/skills/cade.py fix <workspace>`。**例外：用户显式指定入口时以用户为准**（见下方「🔀 入口仲裁」）。详见下方「Agent Shell 调用契约」。 |
 | 📊 **信 status 不信 output** | API 返回 `{"status": "ok", "error_count": 0}` 就够了。CLI 默认已剔除原始 mkmk 日志（只留 `output_tail` 尾部片段），完整日志在 `output_log` 指向的 build.log；需要全文用 `build.py --full-output`。 |
