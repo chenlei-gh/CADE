@@ -17,7 +17,6 @@ LINK_WITH = $(WIZARD_LINK_MODULES) \
     CATGMOperatorsInterfaces \
     CATObjectModelerBase \
     CATObjectSpecsModeler \
-    ObjectSpecsModelerUUID \
     CATMecModInterfaces \
     CATMechanicalModeler \
     MechanicalModelerUUID \

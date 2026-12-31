@@ -159,7 +159,7 @@ def test_generated_host_package():
         assert parse_link_with(host_imake) == HOST_LINK_WITH
         for banned in HOST_FORBIDDEN_LINK_LIBRARIES + ["libPkgAMod", "libPkgBMod"]:
             assert banned not in host_imake, banned
-        assert result["integrity"]["checks"]["uuid_static_library_present"] == "PRESENT"
+        assert result["integrity"]["checks"]["uuid_static_library_present"] == "ABSENT"
 
         # Dictionary: A(5) + B(1) + Host(1) records, Host registers only its Addin.
         dico = files["PkgFw.edu/CNext/code/dictionary/PkgFw.dico"]
@@ -196,6 +196,15 @@ def test_generated_host_package():
         assert "PkgFw.edu.PkgHostAddin.Title" in nls
         assert "PkgCreateCmdHdr.Title" in nls
         assert "PkgObserveCmdHdr.Title" in nls
+
+        # ModifyCmd handles both native tk_double and panel-visible tk_specobject.
+        modify_cpp = files["PkgFw.edu/PkgHostMod.m/src/PkgModifyCmd.cpp"]
+        assert "attrKind == tk_double" in modify_cpp
+        assert "attrKind == tk_specobject" in modify_cpp
+        assert "CreateLength(" in modify_cpp
+        assert "spParm->Valuate(" in modify_cpp
+        assert "KnowledgeItf" in host_imake
+        assert "KnowledgeInterfaces" in names
 
 
 def test_observer_command_is_read_only():

@@ -35,7 +35,7 @@ tags: [infrastructure, build, link, b28, verified]
 | `JS0GROUP` | 系统基础（`CATBaseUnknown`、`CATUnicodeString`、`LifeCycleObject`） | 始终 |
 | `CATObjectModelerBase` | `CATIContainer` | 始终 |
 | `CATObjectSpecsModeler` | `CATISpecObject`、`CATISpecAttribute` | 始终 |
-| `ObjectSpecsModelerUUID` | 上述框架的 UUID | 始终 |
+| `ObjectSpecsModelerUUID` | 上述框架的静态 UUID 库 | **可选**（默认 A/B/Host 模板经 R28 E3+E4/C1~C3 消融实测非必需，仅当自定义代码显式引用仅存于该库的 `IID_*` 时加回） |
 | `CATMecModInterfaces` | `CATIBuildShape`、`CATIShapeFeatureBody`、`CATIMfProcReport`、`CATIPrtProceduralView`、`CATIShapeFeatureProperties`、`CATIPrtPart`、`CATIPrtContainer` | 始终 |
 | `CATMechanicalModeler` | `CATMmrShapeFeaturePropertiesAdapter`、`CATMmrAlgoConfigServices` | 实现 `CATIShapeFeatureProperties` 时 |
 | `MechanicalModelerUUID` | 上述 UUID | 同上 |
@@ -60,7 +60,7 @@ tags: [infrastructure, build, link, b28, verified]
 | `CATMecModExtendItf` | `CATIMmiMechanicalSet`、`CATIMmiMechanicalSetServices` | 遍历/校验 MechanicalSet 聚合 |
 | `CATObjectModelerNavigator` | `CATINavigateObject`（SpecTree 展示） | 自定义节点在树上的展开行为 |
 | `CATGraphicProperties` | 图标/图形属性 | 自定义图标/显示 |
-| `CATObjectModelerBase` / `CATObjectSpecsModeler` / `ObjectSpecsModelerUUID` | 同上（`CATIDescendants` 在 `ObjectSpecsLegacy`，随 `CATObjectSpecsModeler` 提供） | 始终 |
+| `CATObjectModelerBase` / `CATObjectSpecsModeler` | 同上（`CATIDescendants` 在 `ObjectSpecsLegacy`，随 `CATObjectSpecsModeler` 提供；`ObjectSpecsModelerUUID` 为可选静态库，默认模板无需链接） | 始终 |
 
 ### 1.3 工作台 / UI（若含命令与对话框）
 
@@ -102,7 +102,6 @@ LINK_WITH = $(WIZARD_LINK_MODULES) \
             CATGMOperatorsInterfaces \
             CATObjectModelerBase \
             CATObjectSpecsModeler \
-            ObjectSpecsModelerUUID \
             CATMecModInterfaces \
             CATMechanicalModeler \
             MechanicalModelerUUID \
@@ -120,7 +119,6 @@ BUILT_OBJECT_TYPE = SHARED LIBRARY
 LINK_WITH = $(WIZARD_LINK_MODULES) \
             CATObjectModelerBase \
             CATObjectSpecsModeler \
-            ObjectSpecsModelerUUID \
             CATMecModInterfaces \
             CATMecModExtendItf \
             CATObjectModelerNavigator \

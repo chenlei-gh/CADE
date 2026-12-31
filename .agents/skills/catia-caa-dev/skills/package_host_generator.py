@@ -33,15 +33,15 @@ HOST_LINK_WITH: List[str] = [
     "DI0PANV2",
     "CATObjectModelerBase",
     "CATObjectSpecsModeler",
-    "ObjectSpecsModelerUUID",
     "CATMecModInterfaces",
+    "KnowledgeItf",
     "CATVisualization",
     "CATViz",
 ]
 
-# ObjectSpecsModelerUUID is a static library. Its presence on the link line
-# does not prove that any of its objects were pulled in. Integrity checks
-# record it; they never fail on it.
+# ObjectSpecsModelerUUID is a static library. Removed from the default template
+# link line after R28 E3 + E4/C1~C3 ablation (0 bytes DLL delta, 11/11 checks
+# passed without it). Integrity checks record it; they never fail on it.
 HOST_UUID_STATIC_LIBRARY = "ObjectSpecsModelerUUID"
 
 # Never valid in the Host link line: topology belongs to A, navigation to B,
@@ -69,6 +69,7 @@ HOST_PREREQUISITES: List[str] = [
     "Visualization",
     "VisualizationBase",
     "ObjectSpecsLegacy",
+    "KnowledgeInterfaces",
 ]
 
 HOST_PREREQUISITE_ACCESS = "Protected"

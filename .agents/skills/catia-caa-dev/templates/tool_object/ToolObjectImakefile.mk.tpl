@@ -11,7 +11,6 @@ LINK_WITH = $(WIZARD_LINK_MODULES) \
     JS0FM \
     CATObjectModelerBase \
     CATObjectSpecsModeler \
-    ObjectSpecsModelerUUID \
     CATMecModInterfaces \
     CATObjectModelerNavigator \
     CATMechanicalModeler \

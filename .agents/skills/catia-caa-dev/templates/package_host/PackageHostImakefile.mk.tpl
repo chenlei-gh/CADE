@@ -19,8 +19,8 @@ CATDialogEngine \
 DI0PANV2 \
 CATObjectModelerBase \
 CATObjectSpecsModeler \
-ObjectSpecsModelerUUID \
 CATMecModInterfaces \
+KnowledgeItf \
 CATVisualization \
 CATViz
 # END WIZARD EDITION ZONE

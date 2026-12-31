@@ -8,7 +8,8 @@
 // target is chosen by CADE_C3_MODIFY_TARGET ("A" or "B"); one run touches
 // exactly one object.
 //
-// A uses its Length attribute (tk_double, default 10.0). B uses its
+// A uses its Length attribute (tk_specobject CATICkeParm when panel_visible
+// is true, or native tk_double when panel_visible is false). B uses its
 // ToolEnabled attribute (tk_integer, default 1). Both are the first default
 // attribute of the StartUp the package renders, so this command needs no
 // attribute the templates do not already declare.
@@ -33,11 +34,15 @@
 #include "CATIPrtPart.h"
 #include "CATIBasicTool.h"
 #include "CATLISTV_CATISpecObject.h"
+#include "CATICkeParm.h"
+#include "CATICkeInst.h"
+#include "CATICkeParmFactory.h"
 
 #include "CATFrmEditor.h"
 #include "CATDocument.h"
 #include "CATInit.h"
 #include "CATError.h"
+#include "CATErrorMacros.h"
 
 #include <stdlib.h>
 
@@ -161,8 +166,10 @@ namespace
         fclose(fp);
     }
 
-    // Reads, changes, and re-reads one double attribute. The key is released
-    // on every path.
+    // Reads, changes, and re-reads one double-valued attribute. Supports both
+    // native tk_double attributes (panel_visible=False) and tk_specobject
+    // CATICkeParm Length attributes (panel_visible=True default). The key is
+    // released on every path.
     void ModifyDouble(const CATISpecObject_var& spObject, const char* attr,
                       double delta, ModifyRecord& m)
     {
@@ -179,17 +186,85 @@ namespace
             return;
         }
 
-        m.before_double = pAccess->GetDouble(pKey);
-        m.readable_before = true;
-        m.written_double = m.before_double + delta;
-
-        rc = pAccess->SetDouble(pKey, m.written_double);
-        m.write_ok = SUCCEEDED(rc);
-
-        if (m.write_ok)
+        const CATAttrKind attrKind = pKey->GetType();
+        if (attrKind == tk_double)
         {
-            m.after_double = pAccess->GetDouble(pKey);
-            m.readable_after = true;
+            m.before_double = pAccess->GetDouble(pKey);
+            m.readable_before = true;
+            m.written_double = m.before_double + delta;
+
+            rc = pAccess->SetDouble(pKey, m.written_double);
+            m.write_ok = SUCCEEDED(rc);
+
+            if (m.write_ok)
+            {
+                m.after_double = pAccess->GetDouble(pKey);
+                m.readable_after = true;
+            }
+        }
+        else if (attrKind == tk_specobject)
+        {
+            CATISpecObject_var spSpec = pAccess->GetSpecObject(pKey);
+            CATICkeParm_var spParm = spSpec;
+            if (NULL_var == spParm)
+            {
+                // PackageCreateCmd instantiates A directly via CATOsmSUHandler
+                // without running A's CreateCmd, so a panel-visible Length
+                // specobject may initially be NULL_var. Create and attach it on
+                // the owning container (0.0 m matches an unset prior value).
+                CATIContainer_var spFeatCont = spObject->GetFeatContainer();
+                CATICkeParmFactory_var spParmFactory = spFeatCont;
+                if (NULL_var != spParmFactory)
+                {
+                    spParm = spParmFactory->CreateLength(CATUnicodeString(attr), 0.0);
+                    if (NULL_var != spParm)
+                    {
+                        CATTry
+                        {
+                            pAccess->SetSpecObject(pKey, CATISpecObject_var(spParm));
+                        }
+                        CATCatch(CATError, err)
+                        {
+                            if (err) ::Flush(err);
+                            spParm = NULL_var;
+                        }
+                        CATEndTry
+                    }
+                }
+            }
+
+            if (NULL_var != spParm)
+            {
+                CATICkeInst_var spValBefore = spParm->Value();
+                if (NULL_var != spValBefore)
+                {
+                    m.before_double = spValBefore->AsReal() * 1000.0;
+                    m.readable_before = true;
+                    m.written_double = m.before_double + delta;
+
+                    CATTry
+                    {
+                        spParm->Valuate(m.written_double / 1000.0);
+                        m.write_ok = true;
+                    }
+                    CATCatch(CATError, err)
+                    {
+                        if (err) ::Flush(err);
+                        m.write_ok = false;
+                    }
+                    CATEndTry
+
+                    if (m.write_ok)
+                    {
+                        CATICkeInst_var spValAfter = spParm->Value();
+                        if (NULL_var != spValAfter)
+                        {
+                            m.after_double = spValAfter->AsReal() * 1000.0;
+                            m.readable_after = true;
+                        }
+                    }
+                }
+            }
         }
 
         pKey->Release();
